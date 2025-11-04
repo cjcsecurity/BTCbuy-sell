@@ -1,0 +1,448 @@
+/* Bitcoin Smart HODL Buy Signal - Custom Styles */
+
+body {
+    font-family: 'Inter', sans-serif;
+}
+
+/* Loading spinner animation */
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.animate-spin {
+    animation: spin 1s linear infinite;
+}
+
+/* Gauge ring animation */
+#score-ring {
+    transition: stroke-dashoffset 0.5s ease-in-out;
+}
+
+/* Chart container styles */
+.chart-container {
+    position: relative;
+    height: 400px;
+}
+
+/* Tooltip styles */
+.tooltip {
+    position: absolute;
+    background-color: rgba(31, 41, 55, 0.9);
+    border: 1px solid rgb(75, 85, 99);
+    border-radius: 0.375rem;
+    padding: 0.5rem;
+    pointer-events: none;
+    z-index: 1000;
+}
+
+/* Custom scrollbar for dark theme */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #1f2937;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #4b5563;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #6b7280;
+}
+
+/* Smooth transitions */
+button {
+    transition: all 0.2s ease-in-out;
+}
+
+/* Loading state overlay */
+.loading-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(31, 41, 55, 0.9);
+}
+
+/* Error state */
+.error-state {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(31, 41, 55, 0.9);
+}
+
+/* Responsive utilities */
+@media (max-width: 640px) {
+    .chart-container {
+        height: 300px;
+    }
+}
+
+/* ========================================
+   INFO ICON & TOOLTIP SYSTEM
+   ======================================== */
+
+/* Info Icon Styles */
+.info-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-left: 6px;
+    color: #9ca3af; /* Gray-400 */
+    cursor: help;
+    font-size: 16px;
+    font-weight: 600;
+    transition: color 0.2s ease-in-out, transform 0.2s ease-in-out;
+    user-select: none;
+    vertical-align: middle;
+}
+
+.info-icon:hover {
+    color: #60a5fa; /* Blue-400 */
+    transform: scale(1.1);
+}
+
+.info-icon:active {
+    transform: scale(0.95);
+}
+
+/* Tooltip Wrapper - Contains both icon and tooltip */
+.tooltip-wrapper {
+    position: relative;
+    display: inline-block;
+}
+
+/* Enhanced Tooltip Container */
+.info-tooltip {
+    position: absolute;
+    background-color: rgba(17, 24, 39, 0.95); /* Gray-900 with opacity */
+    color: #f3f4f6; /* Gray-100 */
+    border: 1px solid #374151; /* Gray-700 */
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    max-width: 320px;
+    width: max-content;
+    z-index: 9999;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition: opacity 0.25s ease-in-out, 
+                visibility 0.25s ease-in-out,
+                transform 0.25s ease-in-out;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5),
+                0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* Show tooltip on hover */
+.tooltip-wrapper:hover .info-tooltip,
+.info-icon:hover + .info-tooltip,
+.info-tooltip.tooltip-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+/* Tooltip Positioning Variants */
+.info-tooltip.tooltip-top {
+    bottom: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%) translateY(-8px);
+}
+
+.info-tooltip.tooltip-top.tooltip-visible,
+.tooltip-wrapper:hover .info-tooltip.tooltip-top {
+    transform: translateX(-50%) translateY(0);
+}
+
+.info-tooltip.tooltip-bottom {
+    top: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%) translateY(8px);
+}
+
+.info-tooltip.tooltip-bottom.tooltip-visible,
+.tooltip-wrapper:hover .info-tooltip.tooltip-bottom {
+    transform: translateX(-50%) translateY(0);
+}
+
+.info-tooltip.tooltip-left {
+    right: calc(100% + 12px);
+    top: 50%;
+    transform: translateY(-50%) translateX(-8px);
+}
+
+.info-tooltip.tooltip-left.tooltip-visible,
+.tooltip-wrapper:hover .info-tooltip.tooltip-left {
+    transform: translateY(-50%) translateX(0);
+}
+
+.info-tooltip.tooltip-right {
+    left: calc(100% + 12px);
+    top: 50%;
+    transform: translateY(-50%) translateX(8px);
+}
+
+.info-tooltip.tooltip-right.tooltip-visible,
+.tooltip-wrapper:hover .info-tooltip.tooltip-right {
+    transform: translateY(-50%) translateX(0);
+}
+
+/* Tooltip Arrow */
+.info-tooltip::before {
+    content: '';
+    position: absolute;
+    width: 0;
+    height: 0;
+    border-style: solid;
+}
+
+/* Arrow for top positioned tooltips */
+.info-tooltip.tooltip-top::before {
+    bottom: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 6px 6px 0 6px;
+    border-color: rgba(17, 24, 39, 0.95) transparent transparent transparent;
+}
+
+/* Arrow for bottom positioned tooltips */
+.info-tooltip.tooltip-bottom::before {
+    top: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 0 6px 6px 6px;
+    border-color: transparent transparent rgba(17, 24, 39, 0.95) transparent;
+}
+
+/* Arrow for left positioned tooltips */
+.info-tooltip.tooltip-left::before {
+    right: -6px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-width: 6px 0 6px 6px;
+    border-color: transparent transparent transparent rgba(17, 24, 39, 0.95);
+}
+
+/* Arrow for right positioned tooltips */
+.info-tooltip.tooltip-right::before {
+    left: -6px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-width: 6px 6px 6px 0;
+    border-color: transparent rgba(17, 24, 39, 0.95) transparent transparent;
+}
+
+/* Tooltip content formatting */
+.info-tooltip strong {
+    color: #60a5fa; /* Blue-400 */
+    font-weight: 600;
+}
+
+.info-tooltip a {
+    color: #60a5fa; /* Blue-400 */
+    text-decoration: underline;
+    transition: color 0.2s ease-in-out;
+}
+
+.info-tooltip a:hover {
+    color: #93c5fd; /* Blue-300 */
+}
+
+.info-tooltip ul,
+.info-tooltip ol {
+    margin: 0.5rem 0;
+    padding-left: 1.5rem;
+}
+
+.info-tooltip li {
+    margin: 0.25rem 0;
+}
+
+.info-tooltip code {
+    background-color: rgba(55, 65, 81, 0.8); /* Gray-700 */
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.25rem;
+    font-family: 'Courier New', monospace;
+    font-size: 0.8125rem;
+}
+
+/* Mobile & Touch Device Optimizations */
+@media (max-width: 768px) {
+    .info-tooltip {
+        max-width: 280px;
+        font-size: 0.8125rem;
+        padding: 0.625rem 0.875rem;
+    }
+    
+    .info-icon {
+        width: 20px;
+        height: 20px;
+        font-size: 18px;
+        /* Larger tap target for mobile */
+    }
+    
+    /* On mobile, tooltip appears on tap/click */
+    .info-tooltip.tooltip-active {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(0);
+    }
+    
+    /* Prevent tooltip overflow on small screens */
+    .info-tooltip.tooltip-left,
+    .info-tooltip.tooltip-right {
+        /* Force tooltips to appear top/bottom on mobile */
+        left: 50%;
+        right: auto;
+        top: calc(100% + 12px);
+        transform: translateX(-50%) translateY(8px);
+    }
+    
+    .info-tooltip.tooltip-left.tooltip-visible,
+    .info-tooltip.tooltip-right.tooltip-visible,
+    .tooltip-wrapper:hover .info-tooltip.tooltip-left,
+    .tooltip-wrapper:hover .info-tooltip.tooltip-right {
+        transform: translateX(-50%) translateY(0);
+    }
+    
+    .info-tooltip.tooltip-left::before,
+    .info-tooltip.tooltip-right::before {
+        top: -6px;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        border-width: 0 6px 6px 6px;
+        border-color: transparent transparent rgba(17, 24, 39, 0.95) transparent;
+    }
+}
+
+@media (max-width: 480px) {
+    .info-tooltip {
+        max-width: calc(100vw - 40px); /* Prevent edge overflow */
+        left: 50% !important;
+        right: auto !important;
+        transform: translateX(-50%) translateY(8px) !important;
+    }
+    
+    .info-tooltip.tooltip-visible,
+    .tooltip-wrapper:hover .info-tooltip {
+        transform: translateX(-50%) translateY(0) !important;
+    }
+}
+
+/* Accessibility: Focus states for keyboard navigation */
+.info-icon:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+    border-radius: 50%;
+}
+
+.info-icon:focus-visible + .info-tooltip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+/* Prevent text selection of tooltip content */
+.info-tooltip {
+    user-select: text; /* Allow selecting text for copying */
+}
+
+/* Alternative: Inline info icon (for use within text) */
+.info-icon-inline {
+    display: inline;
+    width: auto;
+    height: auto;
+    margin-left: 4px;
+    margin-right: 2px;
+    color: #9ca3af;
+    cursor: help;
+    transition: color 0.2s ease-in-out;
+}
+
+.info-icon-inline:hover {
+    color: #60a5fa;
+}
+
+/* Section header with info icon */
+.section-header-with-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Tooltip themes (optional variants) */
+.info-tooltip.tooltip-warning {
+    background-color: rgba(120, 53, 15, 0.95); /* Amber-900 */
+    border-color: #f59e0b; /* Amber-500 */
+}
+
+.info-tooltip.tooltip-warning::before {
+    border-color: rgba(120, 53, 15, 0.95) transparent transparent transparent;
+}
+
+.info-tooltip.tooltip-success {
+    background-color: rgba(20, 83, 45, 0.95); /* Green-900 */
+    border-color: #10b981; /* Green-500 */
+}
+
+.info-tooltip.tooltip-success::before {
+    border-color: rgba(20, 83, 45, 0.95) transparent transparent transparent;
+}
+
+.info-tooltip.tooltip-error {
+    background-color: rgba(127, 29, 29, 0.95); /* Red-900 */
+    border-color: #ef4444; /* Red-500 */
+}
+
+.info-tooltip.tooltip-error::before {
+    border-color: rgba(127, 29, 29, 0.95) transparent transparent transparent;
+}
+
+/* Tooltip with custom width constraint */
+.info-tooltip.tooltip-wide {
+    max-width: 400px;
+}
+
+.info-tooltip.tooltip-narrow {
+    max-width: 200px;
+}
+
+/* Animation variant: Slide and fade */
+@keyframes tooltipSlideIn {
+    from {
+        opacity: 0;
+        transform: translateY(-12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.info-tooltip.tooltip-animated {
+    animation: tooltipSlideIn 0.3s ease-out;
+}
+
+/* Prevent tooltip from being cut off at edges */
+.info-tooltip.tooltip-no-overflow {
+    left: auto;
+    right: auto;
+    margin-left: auto;
+    margin-right: auto;
+}

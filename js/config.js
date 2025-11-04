@@ -1,0 +1,363 @@
+// Bitcoin Smart HODL Buy Signal - Configuration
+
+export const API_ENDPOINTS = {
+    COINGECKO_MARKET_CHART: 'https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=90&interval=daily',
+    FEAR_AND_GREED: 'https://api.alternative.me/fng/?limit=1',
+    COINGECKO_OHLC: 'https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?vs_currency=usd&days=90',
+    MEMPOOL_FEES: 'https://mempool.space/api/v1/fees/recommended',
+    MEMPOOL_STATS: 'https://mempool.space/api/mempool',
+    COINPAPRIKA_TICKER: 'https://api.coinpaprika.com/v1/tickers/btc-bitcoin',
+    BLOCKCHAIN_TX_COUNT: 'https://blockchain.info/q/24hrtransactioncount?cors=true',
+    BLOCKCHAIN_UNCONFIRMED: 'https://blockchain.info/q/unconfirmedcount?cors=true',
+    OPENROUTER: 'https://openrouter.ai/api/v1/chat/completions',
+    OPENROUTER_MODELS: 'https://openrouter.ai/api/v1/models'
+};
+
+export const RISK_DESCRIPTIONS = {
+    Conservative: 'Prioritize capital preservation - higher thresholds for buy signals',
+    Balanced: 'Standard risk/reward balance - moderate signal sensitivity',
+    Aggressive: 'Maximum opportunity capture - lower thresholds, higher sensitivity'
+};
+
+export const RISK_THRESHOLDS = {
+    Conservative: { min: 70, multiplier: 0.85 },
+    Balanced: { min: 50, multiplier: 1.0 },
+    Aggressive: { min: 35, multiplier: 1.15 }
+};
+
+export const STORAGE_KEYS = {
+    LOG: 'btcBuySignalLog',
+    API_KEY: 'openrouterApiKey',
+    AI_MODEL: 'openrouterAiModel'
+};
+
+// Fallback models in case API fetch fails
+export const FALLBACK_AI_MODELS = [
+    { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', provider: 'Anthropic', recommended: true },
+    { id: 'openai/gpt-4o', name: 'GPT-4o', provider: 'OpenAI' },
+    { id: 'google/gemini-pro-1.5', name: 'Gemini 1.5 Pro', provider: 'Google' },
+    { id: 'meta-llama/llama-3.1-70b-instruct', name: 'Llama 3.1 70B', provider: 'Meta' }
+];
+
+// Default recommended model
+export const DEFAULT_AI_MODEL = 'anthropic/claude-3.5-sonnet';
+
+// ====== PHASE 1: INSTITUTIONAL-GRADE FEATURES ======
+
+/**
+ * Feature flags for Phase 1 implementation
+ * Enable/disable advanced features independently
+ */
+export const FEATURES = {
+    // Walk-Forward Optimization
+    ENABLE_WFO: true,                    // Enable walk-forward backtesting
+    ENABLE_ADVANCED_METRICS: true,       // Enable institutional metrics (Calmar, CF-VaR, D-Ratio)
+    ENABLE_DYNAMIC_RISK: true,           // Enable ATR-based dynamic risk management
+    
+    // Backtesting features
+    ENABLE_MONTE_CARLO: true,            // Enable Monte Carlo simulation
+    ENABLE_PARAMETER_OPT: true,          // Enable parameter optimization
+    
+    // UI features
+    SHOW_BACKTEST_PANEL: true,           // Show backtesting UI panel
+    SHOW_ADVANCED_METRICS: true,         // Display advanced metrics in UI
+    SHOW_RISK_PARAMS: true               // Show current risk parameters
+};
+
+/**
+ * Walk-Forward Optimization Configuration
+ */
+export const WFO_CONFIG = {
+    inSampleDays: 180,                   // 6 months in-sample period
+    outSampleDays: 60,                   // 2 months out-of-sample validation
+    stepDays: 30,                        // 1 month step size
+    optimizationMethod: 'grid',          // 'grid' or 'bayesian'
+    optimizationMetric: 'sharpeRatio',   // Metric to optimize
+    minDataPoints: 100                   // Minimum data required
+};
+
+/**
+ * Dynamic Risk Management Configuration
+ */
+export const RISK_CONFIG = {
+    maxDrawdown: 0.15,                   // 15% maximum drawdown before halt
+    riskPerTrade: 0.02,                  // 2% risk per trade
+    atrMultiplier: 2.0,                  // 2x ATR for stop loss
+    atrPeriod: 14,                       // 14-period ATR
+    minRiskReward: 1.5,                  // Minimum 1.5:1 risk/reward
+    maxPositionSize: 0.25,               // Maximum 25% of capital per position
+    volatilityAdjustment: true,          // Enable volatility-based sizing
+    drawdownHalt: true                   // Halt trading at max drawdown
+};
+
+/**
+ * Backtesting Configuration
+ */
+export const BACKTEST_CONFIG = {
+    initialCapital: 10000,               // Starting capital for backtests
+    commission: 0.001,                   // 0.1% commission per trade
+    slippage: 0.0005,                    // 0.05% slippage
+    positionSize: 0.1,                   // 10% of capital per trade (if not using dynamic sizing)
+    stopLossATRMultiplier: 2.0,          // ATR multiplier for stops
+    takeProfitATRMultiplier: 3.0         // ATR multiplier for targets
+};
+
+/**
+ * Parameter Optimization Grids
+ * Define parameter ranges for optimization
+ */
+export const PARAMETER_GRIDS = {
+    // RSI parameters
+    rsi: {
+        period: [10, 14, 20],
+        oversold: [20, 25, 30],
+        overbought: [70, 75, 80]
+    },
+    
+    // MACD parameters
+    macd: {
+        fast: [8, 12, 16],
+        slow: [21, 26, 30],
+        signal: [7, 9, 11]
+    },
+    
+    // Bollinger Bands
+    bollinger: {
+        period: [15, 20, 25],
+        stdDev: [1.5, 2.0, 2.5]
+    },
+    
+    // Moving averages
+    sma: {
+        short: [20, 50, 100],
+        long: [100, 150, 200]
+    }
+};
+
+/**
+ * Advanced Metrics Configuration
+ */
+export const METRICS_CONFIG = {
+    riskFreeRate: 0.02,                  // 2% annual risk-free rate
+    tradingPeriodsPerYear: 365,          // Daily trading
+    cfVarAlpha: 0.05,                    // 5% for CF-VaR (95% confidence)
+    reportFormat: 'object'               // 'object', 'html', or 'text'
+};
+
+/**
+ * Storage Keys for Phase 1
+ */
+export const PHASE1_STORAGE_KEYS = {
+    WFO_RESULTS: 'wfo_results',
+    BACKTEST_RESULTS: 'backtest_results',
+    OPTIMIZATION_RESULTS: 'optimization_results',
+    ATR_CACHE: 'atr_cache',
+    RISK_STATE: 'risk_manager_state'
+};
+
+// ====== PHASE 2: DATA INTEGRATION & FEATURE ENGINEERING ======
+
+/**
+ * Phase 2 Feature Flags
+ */
+export const PHASE2_FEATURES = {
+    ENABLE_MULTI_TIMEFRAME: true,        // Multi-timeframe price data
+    ENABLE_ONCHAIN: true,                // On-chain metrics (Glassnode)
+    ENABLE_DERIVATIVES: true,            // Derivatives data (Binance/Deribit)
+    ENABLE_MACRO: true,                  // Macro indicators (FRED/Yahoo)
+    ENABLE_SENTIMENT: true,              // Sentiment analysis (LunarCrush)
+    ENABLE_CACHING: true,                // IndexedDB caching
+    ENABLE_TECHNICAL_FEATURES: true,     // Enhanced technical analysis
+    SHOW_ONCHAIN_PANEL: true,            // Display on-chain metrics panel
+    SHOW_DERIVATIVES_PANEL: true,        // Display derivatives panel
+    SHOW_MACRO_PANEL: true,              // Display macro environment panel
+    SHOW_SENTIMENT_PANEL: true           // Display sentiment panel
+};
+
+/**
+ * Data Source Configuration
+ */
+export const DATA_SOURCES = {
+    // On-Chain Data
+    glassnode: {
+        enabled: true,
+        apiKey: null, // Set via UI or localStorage: 'glassnode_api_key'
+        baseUrl: 'https://api.glassnode.com/v1/metrics',
+        tier: 'free', // 'free', 'basic', 'advanced'
+        rateLimit: { maxCalls: 20, windowMs: 60000 }, // 20 calls per minute (free tier)
+        priority: 1
+    },
+    
+    cryptoquant: {
+        enabled: false, // Alternative/backup for Glassnode
+        apiKey: null,
+        baseUrl: 'https://api.cryptoquant.com/v1',
+        rateLimit: { maxCalls: 10, windowMs: 60000 },
+        priority: 2
+    },
+    
+    // Derivatives Data
+    binance: {
+        enabled: true,
+        baseUrl: 'https://fapi.binance.com/fapi/v1',
+        rateLimit: { maxCalls: 20, windowMs: 60000 },
+        priority: 1
+    },
+    
+    deribit: {
+        enabled: true,
+        baseUrl: 'https://www.deribit.com/api/v2/public',
+        rateLimit: { maxCalls: 10, windowMs: 60000 },
+        priority: 2
+    },
+    
+    // Macro Data
+    fred: {
+        enabled: true,
+        apiKey: null, // Set via UI or localStorage: 'fred_api_key'
+        baseUrl: 'https://api.stlouisfed.org/fred/series/observations',
+        rateLimit: { maxCalls: 120, windowMs: 60000 }, // 120 calls per minute
+        priority: 1
+    },
+    
+    yahooFinance: {
+        enabled: true,
+        baseUrl: 'https://query1.finance.yahoo.com/v8/finance/chart',
+        rateLimit: { maxCalls: 60, windowMs: 60000 },
+        priority: 1
+    },
+    
+    // Sentiment Data
+    lunarcrush: {
+        enabled: true,
+        apiKey: null, // Set via UI or localStorage: 'lunarcrush_api_key'
+        baseUrl: 'https://api.lunarcrush.com/v2',
+        tier: 'free',
+        rateLimit: { maxCalls: 10, windowMs: 60000 },
+        priority: 1
+    },
+    
+    // Price Data
+    coingecko: {
+        enabled: true, // Keep existing source
+        baseUrl: 'https://api.coingecko.com/api/v3',
+        rateLimit: { maxCalls: 10, windowMs: 60000 },
+        priority: 3
+    },
+    
+    coinbase: {
+        enabled: true,
+        baseUrl: 'https://api.exchange.coinbase.com',
+        rateLimit: { maxCalls: 10, windowMs: 60000 },
+        priority: 2
+    }
+};
+
+/**
+ * Cache TTL Configuration (in milliseconds)
+ */
+export const CACHE_TTL = {
+    price: 60 * 1000,              // 1 minute
+    priceMultiTF: 60 * 1000,       // 1 minute
+    onchain: 60 * 60 * 1000,       // 1 hour
+    derivatives: 5 * 60 * 1000,    // 5 minutes
+    macro: 24 * 60 * 60 * 1000,    // 24 hours
+    sentiment: 15 * 60 * 1000,     // 15 minutes
+    features: 60 * 1000,           // 1 minute
+    default: 5 * 60 * 1000         // 5 minutes
+};
+
+/**
+ * Multi-Timeframe Configuration
+ */
+export const TIMEFRAMES = {
+    enabled: ['1h', '4h', '1d'],   // Active timeframes
+    all: ['1m', '5m', '15m', '1h', '4h', '1d', '1w'],
+    primary: '1d',                  // Primary timeframe for analysis
+    confluence: ['1h', '4h', '1d']  // Timeframes for confluence analysis
+};
+
+/**
+ * Feature Weights Configuration
+ * Adjust these to fine-tune signal generation
+ */
+export const FEATURE_WEIGHTS = {
+    technical: 0.25,      // Technical analysis weight (25%)
+    onchain: 0.25,        // On-chain metrics weight (25%)
+    derivatives: 0.20,    // Derivatives markets weight (20%)
+    macro: 0.15,          // Macro environment weight (15%)
+    sentiment: 0.15       // Sentiment analysis weight (15%)
+};
+
+/**
+ * Storage Keys for Phase 2
+ */
+export const PHASE2_STORAGE_KEYS = {
+    GLASSNODE_API_KEY: 'glassnode_api_key',
+    FRED_API_KEY: 'fred_api_key',
+    LUNARCRUSH_API_KEY: 'lunarcrush_api_key',
+    CACHE_STATS: 'cache_stats',
+    DATA_SOURCE_HEALTH: 'data_source_health',
+    FEATURE_CACHE: 'feature_cache'
+};
+
+/**
+ * API Key Management
+ */
+export function getApiKey(source) {
+    const keyMap = {
+        glassnode: PHASE2_STORAGE_KEYS.GLASSNODE_API_KEY,
+        fred: PHASE2_STORAGE_KEYS.FRED_API_KEY,
+        lunarcrush: PHASE2_STORAGE_KEYS.LUNARCRUSH_API_KEY
+    };
+    
+    const storageKey = keyMap[source];
+    return storageKey ? localStorage.getItem(storageKey) : null;
+}
+
+export function setApiKey(source, apiKey) {
+    const keyMap = {
+        glassnode: PHASE2_STORAGE_KEYS.GLASSNODE_API_KEY,
+        fred: PHASE2_STORAGE_KEYS.FRED_API_KEY,
+        lunarcrush: PHASE2_STORAGE_KEYS.LUNARCRUSH_API_KEY
+    };
+    
+    const storageKey = keyMap[source];
+    if (storageKey) {
+        localStorage.setItem(storageKey, apiKey);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Free Tier API Providers (No API key required)
+ */
+export const FREE_APIS = {
+    binance: true,
+    deribit: true,
+    yahooFinance: true,
+    coinbase: true,
+    fearGreed: true  // Alternative.me Fear & Greed Index
+};
+
+/**
+ * Get data source status
+ */
+export function getDataSourceStatus() {
+    const status = {};
+    
+    for (const [name, config] of Object.entries(DATA_SOURCES)) {
+        const requiresKey = !FREE_APIS[name];
+        const hasKey = requiresKey ? getApiKey(name) !== null : true;
+        
+        status[name] = {
+            enabled: config.enabled,
+            configured: hasKey,
+            requiresKey,
+            priority: config.priority
+        };
+    }
+    
+    return status;
+}

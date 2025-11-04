@@ -1,0 +1,27 @@
+{
+  "name": "btc-buy-sell-dashboard",
+  "version": "2.0.0",
+  "description": "Bitcoin Institutional-Grade Trading System - Multi-Source Data Integration with Advanced Analytics",
+  "keywords": [
+    "bitcoin",
+    "trading",
+    "dashboard",
+    "ai",
+    "technical-analysis",
+    "institutional",
+    "on-chain",
+    "derivatives",
+    "machine-learning"
+  ],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "dexie": "^3.2.4"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "start": "python -m http.server 8000",
+    "start:win": "start-app.bat"
+  }
+}

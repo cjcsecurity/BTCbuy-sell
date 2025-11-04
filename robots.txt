@@ -1,0 +1,12 @@
+# robots.txt for Bitcoin Smart HODL Buy Signal Dashboard
+# Hosted on GitHub Pages
+
+# Allow all web crawlers to access all content
+User-agent: *
+Allow: /
+
+# Sitemap location (optional - uncomment if you create a sitemap)
+# Sitemap: https://yourusername.github.io/BTCbuy-sell/sitemap.xml
+
+# Crawl-delay is not needed for most sites, but can be uncommented if needed
+# Crawl-delay: 1
