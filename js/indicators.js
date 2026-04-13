@@ -99,27 +99,40 @@ export function calculateBollingerBands(prices, period = 20, stdDev = 2) {
 }
 
 /**
- * Calculate RSI array for all data points
+ * Calculate RSI array for all data points using Wilder's smoothing
  */
 export function calculateRSIArray(ohlc, period = 14) {
     if (!ohlc || ohlc.length <= period) return [];
-    
+
     const closes = ohlc.map(data => data[4]);
     const rsiArray = [];
-    
-    for (let i = period; i < closes.length; i++) {
-        const slice = closes.slice(i - period, i + 1);
-        const changes = [];
-        for (let j = 1; j < slice.length; j++) {
-            changes.push(slice[j] - slice[j - 1]);
-        }
-        
-        const gains = changes.map(chg => (chg > 0 ? chg : 0));
-        const losses = changes.map(chg => (chg < 0 ? -chg : 0));
-        
-        const avgGain = gains.reduce((sum, val) => sum + val, 0) / period;
-        const avgLoss = losses.reduce((sum, val) => sum + val, 0) / period;
-        
+
+    // Calculate price changes
+    const changes = [];
+    for (let i = 1; i < closes.length; i++) {
+        changes.push(closes[i] - closes[i - 1]);
+    }
+
+    const gains = changes.map(chg => (chg > 0 ? chg : 0));
+    const losses = changes.map(chg => (chg < 0 ? -chg : 0));
+
+    // Seed with simple average of first 'period' values
+    let avgGain = gains.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
+    let avgLoss = losses.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
+
+    // First RSI value
+    if (avgLoss === 0) {
+        rsiArray.push(100);
+    } else {
+        const rs = avgGain / avgLoss;
+        rsiArray.push(100 - (100 / (1 + rs)));
+    }
+
+    // Apply Wilder's smoothing for remaining values
+    for (let i = period; i < changes.length; i++) {
+        avgGain = (avgGain * (period - 1) + gains[i]) / period;
+        avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
+
         if (avgLoss === 0) {
             rsiArray.push(100);
         } else {
@@ -127,7 +140,7 @@ export function calculateRSIArray(ohlc, period = 14) {
             rsiArray.push(100 - (100 / (1 + rs)));
         }
     }
-    
+
     return rsiArray;
 }
 
