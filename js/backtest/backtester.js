@@ -40,9 +40,19 @@ export async function runBacktest(config, historicalData, strategyFunction) {
     let currentPosition = null;
     let equityCurve = [initialCapital];
 
+    // Warm-up period: skip bars where indicators aren't valid yet
+    const warmupBars = Math.max(50, 26 + 9); // max(SMA period, MACD slow + signal)
+
     for (let i = 0; i < historicalData.length; i++) {
         const currentBar = historicalData[i];
-        
+
+        // Skip warm-up bars
+        if (i < warmupBars) {
+            equityCurve.push(currentCapital);
+            results.signals.push({ action: null });
+            continue;
+        }
+
         // Generate signal for current bar
         const signal = await strategyFunction(historicalData.slice(0, i + 1), currentBar);
         results.signals.push(signal);
@@ -105,15 +115,31 @@ export async function runBacktest(config, historicalData, strategyFunction) {
         // Enter new position if signal indicates
         if (!currentPosition && (signal.action === 'BUY' || signal.action === 'SELL')) {
             const direction = signal.action === 'BUY' ? 'long' : 'short';
-            const entryPrice = currentBar.close * (1 + slippage);
+            const entryPrice = direction === 'long'
+                ? currentBar.close * (1 + slippage)
+                : currentBar.close * (1 - slippage);
             
-            // Calculate position size based on risk
+            // ATR-proxy stop/TP when strategy doesn't provide them
+            const atrProxy = stopLossATRMultiplier * 0.02;
+            const tpProxy = takeProfitATRMultiplier * 0.02;
+
+            const effectiveStop = signal.stopLoss || (direction === 'long'
+                ? entryPrice * (1 - atrProxy)
+                : entryPrice * (1 + atrProxy));
+            const effectiveTP = signal.takeProfit || (direction === 'long'
+                ? entryPrice * (1 + tpProxy)
+                : entryPrice * (1 - tpProxy));
+
             const size = calculatePositionSize(
                 currentCapital,
                 entryPrice,
-                signal.stopLoss || (entryPrice * (1 - stopLossATRMultiplier * 0.01)),
+                effectiveStop,
                 riskPerTrade
             );
+
+            // Deduct entry commission from available capital
+            const entryCommission = entryPrice * size * commission;
+            currentCapital -= entryCommission;
 
             currentPosition = {
                 entryDate: currentBar.date,
@@ -122,25 +148,16 @@ export async function runBacktest(config, historicalData, strategyFunction) {
                 direction: direction,
                 size: size,
                 cost: entryPrice * size,
-                stopLoss: signal.stopLoss || (direction === 'long' 
-                    ? entryPrice * (1 - stopLossATRMultiplier * 0.01)
-                    : entryPrice * (1 + stopLossATRMultiplier * 0.01)),
-                takeProfit: signal.takeProfit || (direction === 'long'
-                    ? entryPrice * (1 + takeProfitATRMultiplier * 0.01)
-                    : entryPrice * (1 - takeProfitATRMultiplier * 0.01)),
+                stopLoss: effectiveStop,
+                takeProfit: effectiveTP,
                 signal: signal
             };
 
             results.positions.push(currentPosition);
         }
 
-        // Update equity curve
-        let currentEquity = currentCapital;
-        if (currentPosition) {
-            const unrealizedPnL = calculateUnrealizedPnL(currentPosition, currentBar.close);
-            currentEquity += unrealizedPnL;
-        }
-        equityCurve.push(currentEquity);
+        // Track only realized capital in equity curve (no unrealized P&L)
+        equityCurve.push(currentCapital);
     }
 
     // Close any remaining open position at the end
