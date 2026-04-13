@@ -251,8 +251,11 @@ export class DynamicRiskManager {
             return this.config.riskPerTrade;
         }
 
-        // Reduce risk by 20% for each consecutive loss (up to 60% reduction)
-        const reduction = Math.min(0.6, consecutiveLosses * 0.2);
+        // Reduce risk by streakReductionPerLoss for each consecutive loss (up to maxStreakReduction)
+        const reduction = Math.min(
+            this.config.maxStreakReduction || 0.6,
+            consecutiveLosses * (this.config.streakReductionPerLoss || 0.2)
+        );
         return this.config.riskPerTrade * (1 - reduction);
     }
 
@@ -269,7 +272,7 @@ export class DynamicRiskManager {
 
         // Reduce position size based on correlation
         const correlationFactor = Math.abs(correlation);
-        const reduction = correlationFactor * 0.5; // Up to 50% reduction
+        const reduction = correlationFactor * (this.config.correlationMaxReduction || 0.5);
 
         return 1 - reduction;
     }
@@ -340,12 +343,12 @@ export class DynamicRiskManager {
         };
 
         // Final checks
-        if (totalExposurePercent > 0.5) { // Max 50% total exposure
+        if (totalExposurePercent > (this.config.maxTotalExposure || 0.5)) {
             return {
                 ...positionCalc,
                 size: 0,
                 allowed: false,
-                reason: 'Total exposure would exceed 50% of capital'
+                reason: `Total exposure would exceed ${((this.config.maxTotalExposure || 0.5) * 100).toFixed(0)}% of capital`
             };
         }
 

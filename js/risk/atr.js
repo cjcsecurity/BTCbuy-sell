@@ -2,6 +2,7 @@
 // Foundation for dynamic risk management
 
 import { debug } from '../utils.js';
+import { RISK_CONFIG } from '../config.js';
 
 /**
  * Calculate True Range for a single period
@@ -235,37 +236,32 @@ export function getVolatilityRegime(atrArray, currentATR) {
     if (!atrArray || atrArray.length === 0 || currentATR === null) {
         return { regime: 'UNKNOWN', multiplier: 1.0, description: 'Insufficient data' };
     }
-    
-    // Calculate historical average and standard deviation
+
     const avg = atrArray.reduce((a, b) => a + b, 0) / atrArray.length;
-    const variance = atrArray.reduce((sum, val) => sum + Math.pow(val - avg, 2), 0) / atrArray.length;
-    const stdDev = Math.sqrt(variance);
-    
-    // Determine regime
     const ratio = currentATR / avg;
-    
-    if (ratio > 1.5) {
+
+    if (ratio > RISK_CONFIG.volExtremeThreshold) {
         return {
             regime: 'EXTREME_VOLATILITY',
-            multiplier: 0.5,  // Reduce position size significantly
+            multiplier: RISK_CONFIG.volExtremeMultiplier,
             description: 'Extreme volatility - use caution'
         };
-    } else if (ratio > 1.2) {
+    } else if (ratio > RISK_CONFIG.volHighThreshold) {
         return {
             regime: 'HIGH_VOLATILITY',
-            multiplier: 0.7,  // Reduce position size
+            multiplier: RISK_CONFIG.volHighMultiplier,
             description: 'High volatility - reduce exposure'
         };
-    } else if (ratio > 0.8) {
+    } else if (ratio > RISK_CONFIG.volLowThreshold) {
         return {
             regime: 'NORMAL_VOLATILITY',
-            multiplier: 1.0,  // Normal position sizing
+            multiplier: RISK_CONFIG.volNormalMultiplier,
             description: 'Normal volatility conditions'
         };
     } else {
         return {
             regime: 'LOW_VOLATILITY',
-            multiplier: 1.2,  // Can increase position size slightly
+            multiplier: RISK_CONFIG.volLowMultiplier,
             description: 'Low volatility - potential for expansion'
         };
     }
