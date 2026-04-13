@@ -2,6 +2,7 @@
 // Grid search and Bayesian optimization for strategy parameters
 
 import { runBacktest } from './backtester.js';
+import { debug } from '../utils.js';
 
 /**
  * Run grid search optimization
@@ -25,7 +26,7 @@ export async function gridSearchOptimization(config, historicalData, strategyFun
     // Limit combinations to prevent excessive computation
     const limitedCombinations = combinations.slice(0, maxCombinations);
     
-    console.log(`Running grid search with ${limitedCombinations.length} parameter combinations...`);
+    debug(`Running grid search with ${limitedCombinations.length} parameter combinations...`);
 
     for (let i = 0; i < limitedCombinations.length; i++) {
         const params = limitedCombinations[i];
@@ -54,7 +55,7 @@ export async function gridSearchOptimization(config, historicalData, strategyFun
 
             // Progress update
             if ((i + 1) % 10 === 0) {
-                console.log(`Completed ${i + 1}/${limitedCombinations.length} combinations`);
+                debug(`Completed ${i + 1}/${limitedCombinations.length} combinations`);
             }
         } catch (error) {
             console.error(`Error testing parameters ${JSON.stringify(params)}:`, error);
@@ -124,7 +125,7 @@ export async function bayesianOptimization(config, historicalData, strategyFunct
     let bestParams = null;
     let bestScore = -Infinity;
 
-    console.log(`Running Bayesian optimization with ${numIterations} iterations...`);
+    debug(`Running Bayesian optimization with ${numIterations} iterations...`);
 
     for (let i = 0; i < numIterations; i++) {
         let params;
@@ -159,7 +160,7 @@ export async function bayesianOptimization(config, historicalData, strategyFunct
             if (score > bestScore) {
                 bestScore = score;
                 bestParams = { ...params };
-                console.log(`New best at iteration ${i}: score=${score.toFixed(4)}`);
+                debug(`New best at iteration ${i}: score=${score.toFixed(4)}`);
             }
         } catch (error) {
             console.error(`Error at iteration ${i}:`, error);

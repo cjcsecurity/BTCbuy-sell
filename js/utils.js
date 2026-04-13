@@ -60,3 +60,14 @@ export function formatLarge(val) {
 export function formatThousands(val) {
     return val ? `${(val / 1000).toFixed(0)}k` : '--';
 }
+
+/**
+ * Conditional debug logger.
+ * Enable: localStorage.setItem('btc_debug', 'true')
+ * Disable: localStorage.removeItem('btc_debug')
+ */
+export function debug(...args) {
+    if (localStorage.getItem('btc_debug') === 'true') {
+        console.log('[BTC]', ...args);
+    }
+}

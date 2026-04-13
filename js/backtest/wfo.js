@@ -3,6 +3,7 @@
 
 import { runBacktest } from './backtester.js';
 import { gridSearchOptimization, bayesianOptimization } from './optimizer.js';
+import { debug } from '../utils.js';
 
 /**
  * Run Walk-Forward Optimization
@@ -32,7 +33,7 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
         stepDays
     );
 
-    console.log(`Created ${windows.length} walk-forward windows`);
+    debug(`Created ${windows.length} walk-forward windows`);
     
     const results = {
         windows: [],
@@ -56,9 +57,9 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
     for (let i = 0; i < windows.length; i++) {
         const window = windows[i];
         
-        console.log(`Processing window ${i + 1}/${windows.length}...`);
-        console.log(`  In-sample: ${window.inSample.start} to ${window.inSample.end}`);
-        console.log(`  Out-sample: ${window.outSample.start} to ${window.outSample.end}`);
+        debug(`Processing window ${i + 1}/${windows.length}...`);
+        debug(`  In-sample: ${window.inSample.start} to ${window.inSample.end}`);
+        debug(`  Out-sample: ${window.outSample.start} to ${window.outSample.end}`);
 
         try {
             // Step 1: Optimize on in-sample data
@@ -335,7 +336,7 @@ export async function runAnchoredWalkForward(config, historicalData, strategyFun
     }
 
     // Process similar to regular WFO
-    console.log(`Running anchored WFO with ${windows.length} windows`);
+    debug(`Running anchored WFO with ${windows.length} windows`);
     
     // Implementation similar to runWalkForwardOptimization
     // but with expanding windows

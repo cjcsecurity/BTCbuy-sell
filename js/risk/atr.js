@@ -1,6 +1,8 @@
 // Average True Range (ATR) Calculation Module
 // Foundation for dynamic risk management
 
+import { debug } from '../utils.js';
+
 /**
  * Calculate True Range for a single period
  * TR = max(high - low, |high - previous_close|, |low - previous_close|)
@@ -28,7 +30,7 @@ export function calculateTrueRange(current, previous) {
  */
 export function calculateATR(ohlc, period = 14) {
     if (!ohlc || ohlc.length < period + 1) {
-        console.warn(`Insufficient data for ATR calculation. Need ${period + 1} periods, got ${ohlc?.length}`);
+        debug(`Insufficient data for ATR calculation. Need ${period + 1} periods, got ${ohlc?.length}`);
         return null;
     }
     

@@ -1,11 +1,13 @@
 // Bitcoin Smart HODL Buy Signal - Technical Indicators
 
+import { debug } from './utils.js';
+
 /**
  * Calculate RSI (Relative Strength Index)
  */
 export function calculateRSI(ohlc, period = 14) {
     if (!ohlc || ohlc.length <= period) {
-        console.warn(`Not enough OHLC data to calculate RSI. Need more than ${period} data points, got ${ohlc?.length}`);
+        debug(`Not enough OHLC data to calculate RSI. Need more than ${period} data points, got ${ohlc?.length}`);
         return null;
     }
     

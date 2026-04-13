@@ -11,6 +11,7 @@
 
 import cacheManager from '../cache/cacheManager.js';
 import dataAggregator from '../cache/dataAggregator.js';
+import { debug } from '../../utils.js';
 
 /**
  * Timeframe configurations
@@ -145,8 +146,8 @@ class MultiTimeframeAPI {
         
         const url = `${this.baseUrls.binance}/klines?symbol=${binanceSymbol}&interval=${config.interval}&limit=${config.limit}`;
         
-        console.log(`[DEBUG] Binance API URL: ${url}`);
-        console.log(`[DEBUG] Requesting ${config.limit} ${config.interval} candles for ${symbol}`);
+        debug(`[DEBUG] Binance API URL: ${url}`);
+        debug(`[DEBUG] Requesting ${config.limit} ${config.interval} candles for ${symbol}`);
         
         const response = await fetch(url);
         if (!response.ok) {
@@ -155,9 +156,9 @@ class MultiTimeframeAPI {
 
         const data = await response.json();
         
-        console.log(`[DEBUG] Binance returned ${data.length} candles`);
-        console.log(`[DEBUG] First candle timestamp: ${new Date(data[0]?.[0]).toISOString()}`);
-        console.log(`[DEBUG] Last candle timestamp: ${new Date(data[data.length - 1]?.[0]).toISOString()}`);
+        debug(`[DEBUG] Binance returned ${data.length} candles`);
+        debug(`[DEBUG] First candle timestamp: ${new Date(data[0]?.[0]).toISOString()}`);
+        debug(`[DEBUG] Last candle timestamp: ${new Date(data[data.length - 1]?.[0]).toISOString()}`);
         
         // Binance format: [timestamp, open, high, low, close, volume, ...]
         return data.map(candle => ({
@@ -230,8 +231,8 @@ class MultiTimeframeAPI {
             // CoinGecko market_chart supports up to 365 days with 'max' or specific days
             const url = `${this.baseUrls.coingecko}/coins/${coinId}/market_chart?vs_currency=usd&days=${config.limit}&interval=daily`;
             
-            console.log(`[DEBUG] CoinGecko API URL: ${url}`);
-            console.log(`[DEBUG] Requesting ${config.limit} days for ${symbol}`);
+            debug(`[DEBUG] CoinGecko API URL: ${url}`);
+            debug(`[DEBUG] Requesting ${config.limit} days for ${symbol}`);
             
             const response = await fetch(url);
             if (!response.ok) {
@@ -240,7 +241,7 @@ class MultiTimeframeAPI {
 
             const data = await response.json();
             
-            console.log(`[DEBUG] CoinGecko returned ${data.prices?.length || 0} price points`);
+            debug(`[DEBUG] CoinGecko returned ${data.prices?.length || 0} price points`);
             
             // CoinGecko market_chart format: { prices: [[timestamp, price]], total_volumes: [[timestamp, volume]] }
             if (!data.prices || data.prices.length === 0) {

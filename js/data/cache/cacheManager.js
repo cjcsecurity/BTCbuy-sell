@@ -11,6 +11,7 @@
  */
 
 import Dexie from 'https://cdn.jsdelivr.net/npm/dexie@3.2.4/dist/dexie.mjs';
+import { debug } from '../../utils.js';
 
 /**
  * TTL configurations (in milliseconds)
@@ -66,7 +67,7 @@ class CacheManager {
             await this.cleanupExpired();
             await this.enforceStorageLimit();
             this.initialized = true;
-            console.log('Cache Manager initialized');
+            debug('Cache Manager initialized');
         } catch (error) {
             console.error('Failed to initialize cache:', error);
             throw error;
@@ -218,7 +219,7 @@ class CacheManager {
                     .where('expiresAt')
                     .below(now)
                     .delete();
-                console.log(`Cleaned up ${expired} expired cache entries`);
+                debug(`Cleaned up ${expired} expired cache entries`);
             }
         } catch (error) {
             console.error('Cache cleanup error:', error);
@@ -252,7 +253,7 @@ class CacheManager {
 
                 if (toDelete.length > 0) {
                     await this.db.marketData.bulkDelete(toDelete);
-                    console.log(`Deleted ${toDelete.length} old entries to enforce storage limit`);
+                    debug(`Deleted ${toDelete.length} old entries to enforce storage limit`);
                 }
             }
         } catch (error) {
@@ -337,7 +338,7 @@ class CacheManager {
             await this.db.marketData.clear();
             await this.db.features.clear();
             this.resetStats();
-            console.log('Cache cleared');
+            debug('Cache cleared');
         } catch (error) {
             console.error('Cache clear error:', error);
         }

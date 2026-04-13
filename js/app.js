@@ -1,6 +1,7 @@
 // Bitcoin Smart HODL Buy Signal - Main Application
 
 import { RISK_DESCRIPTIONS, STORAGE_KEYS } from './config.js';
+import { debug } from './utils.js';
 import { fetchAllData } from './api.js';
 import { computeScore } from './scoring.js';
 import { updateCharts } from './charts.js';
@@ -315,7 +316,7 @@ function setupEventListeners() {
                     candle.volume || 0
                 ]);
 
-                console.log(`Successfully fetched ${historicalData.length} days of historical data from ${priceData.metadata?.source || 'unknown source'}`);
+                debug(`Successfully fetched ${historicalData.length} days of historical data from ${priceData.metadata?.source || 'unknown source'}`);
 
             } catch (fetchError) {
                 console.error('Failed to fetch historical data:', fetchError);
