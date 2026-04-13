@@ -65,8 +65,8 @@ export const SCORING_CONFIG = {
 
 export const STORAGE_KEYS = {
     LOG: 'btcBuySignalLog',
-    API_KEY: 'openrouterApiKey',
-    AI_MODEL: 'openrouterAiModel'
+    API_KEY: '_bsc_t',
+    AI_MODEL: '_bsc_m'
 };
 
 // Fallback models in case API fetch fails

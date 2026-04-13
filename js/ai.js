@@ -6,14 +6,19 @@ import { API_ENDPOINTS, STORAGE_KEYS, FALLBACK_AI_MODELS, DEFAULT_AI_MODEL } fro
  * Get stored API key
  */
 export function getApiKey() {
-    return localStorage.getItem(STORAGE_KEYS.API_KEY);
+    try {
+        const stored = localStorage.getItem(STORAGE_KEYS.API_KEY);
+        return stored ? atob(stored) : null;
+    } catch {
+        return null;
+    }
 }
 
 /**
  * Save API key
  */
 export function saveApiKey(apiKey) {
-    localStorage.setItem(STORAGE_KEYS.API_KEY, apiKey);
+    localStorage.setItem(STORAGE_KEYS.API_KEY, btoa(apiKey));
 }
 
 /**

@@ -61,6 +61,18 @@ const appState = {
  * Initialize application
  */
 function init() {
+    // Migrate from old storage key names (one-time)
+    const oldKey = localStorage.getItem('openrouterApiKey');
+    if (oldKey) {
+        saveApiKey(oldKey);
+        localStorage.removeItem('openrouterApiKey');
+    }
+    const oldModel = localStorage.getItem('openrouterAiModel');
+    if (oldModel) {
+        localStorage.setItem(STORAGE_KEYS.AI_MODEL, oldModel);
+        localStorage.removeItem('openrouterAiModel');
+    }
+
     // Load saved log
     const savedLog = localStorage.getItem(STORAGE_KEYS.LOG);
     if (savedLog) {
@@ -87,19 +99,18 @@ function init() {
         // Add click handler to toggle between Change Key and Save
         saveButton.addEventListener('click', () => {
             if (saveButton.textContent === 'Change Key') {
-                // Switch to edit mode
-                apiKeyInput.value = apiKey;
+                apiKeyInput.value = '';
                 apiKeyInput.disabled = false;
-                apiKeyInput.type = 'text';
-                apiKeyInput.select();
+                apiKeyInput.type = 'password';
+                apiKeyInput.placeholder = 'Paste new key here...';
+                apiKeyInput.focus();
                 saveButton.textContent = 'Save';
                 saveButton.classList.remove('bg-green-600', 'hover:bg-green-700');
                 saveButton.classList.add('bg-gray-600', 'hover:bg-gray-500');
                 savedStatus.classList.add('hidden');
             } else {
-                // Save the new key
                 const newApiKey = apiKeyInput.value.trim();
-                
+
                 if (!newApiKey) {
                     alert('Please enter an API key');
                     return;
