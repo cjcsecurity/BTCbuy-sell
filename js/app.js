@@ -7,6 +7,7 @@ import { computeScore } from './scoring.js';
 import { updateCharts } from './charts.js';
 import { updateUI, updateRiskDescription, updateWFOResults, showBacktestLoading, showBacktestError } from './ui.js';
 import { getApiKey, saveApiKey, getSelectedModel, saveSelectedModel, fetchAvailableModels, getAIAnalysis, displayAIAnalysis, showAILoading, hideAILoading, showAIError, hideAIError } from './ai.js';
+import { initSettingsPanel, loadSettings, applySettings } from './settings.js';
 import { runWalkForwardOptimization } from './backtest/wfo.js';
 import multiTimeframeAPI from './data/price/multiTimeframeAPI.js';
 
@@ -129,6 +130,25 @@ function init() {
     }
 
     setupEventListeners();
+
+    // Apply persisted user settings
+    const userSettings = loadSettings();
+    applySettings(userSettings);
+
+    // Initialize settings panel
+    initSettingsPanel(() => {
+        computeScore(appState);
+        updateUI(appState);
+    });
+
+    // Toggle settings visibility
+    document.getElementById('toggle-settings').addEventListener('click', () => {
+        const content = document.getElementById('settings-panel-content');
+        const chevron = document.getElementById('settings-chevron');
+        content.classList.toggle('hidden');
+        chevron.style.transform = content.classList.contains('hidden') ? '' : 'rotate(180deg)';
+    });
+
     fetchData();
 }
 
