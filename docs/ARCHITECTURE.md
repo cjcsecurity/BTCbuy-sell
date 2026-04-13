@@ -980,10 +980,13 @@ const cacheSchema = {
 
 ### Phase 2: Data Integration & Features (Weeks 4-6)
 
+> **Status: Planned — stub modules removed, to be re-implemented in a future release.**
+> The deliverables listed below (Glassnode/CryptoQuant on-chain integration, derivatives data sources, macro correlations, sentiment modules, and the full multi-source feature engineering pipeline) have not been implemented. Placeholder stub files that previously existed in `js/data/`, `js/features/onchain/`, `js/features/derivatives/`, `js/features/macro/`, and `js/features/sentiment/` were removed to keep the codebase free of non-functional dead code. These integrations remain part of the long-term roadmap.
+
 **Objectives**:
-- ✅ Multi-source data integration
-- ✅ Comprehensive feature engineering
-- ✅ Caching implementation
+- ⬜ Multi-source data integration
+- ⬜ Comprehensive feature engineering
+- ⬜ Caching implementation
 
 **Deliverables**:
 1. **Data Integration Layer** ([`js/data/integration-layer.js`](js/data/integration-layer.js))
@@ -1008,10 +1011,12 @@ const cacheSchema = {
 
 ### Phase 3: Regime Detection & Strategies (Weeks 7-9)
 
+> **Status: Planned — not yet implemented.**
+
 **Objectives**:
-- ✅ HMM regime detection
-- ✅ Specialist strategies per regime
-- ✅ Strategy portfolio management
+- ⬜ HMM regime detection
+- ⬜ Specialist strategies per regime
+- ⬜ Strategy portfolio management
 
 **Deliverables**:
 1. **HMM Regime Detector** ([`js/regime/hmm-detector.js`](js/regime/hmm-detector.js))
@@ -1036,10 +1041,12 @@ const cacheSchema = {
 
 ### Phase 4: Advanced Intelligence (Weeks 10-12)
 
+> **Status: Planned — not yet implemented.**
+
 **Objectives**:
-- ✅ Full HMM training pipeline
-- ✅ NLP sentiment analysis
-- ✅ Complete system integration
+- ⬜ Full HMM training pipeline
+- ⬜ NLP sentiment analysis
+- ⬜ Complete system integration
 
 **Deliverables**:
 1. **ML Pipeline** ([`js/ml/`](js/ml/))
@@ -1062,6 +1069,19 @@ const cacheSchema = {
 - Sentiment adds predictive value
 - System processes data in <30 seconds
 - Full backtesting shows positive alpha
+
+### Recent Implementation Notes (Current Release)
+
+The following improvements were made to the existing Phase 1 codebase:
+
+**Advanced Settings Panel** (`js/settings.js`): A user-facing Settings modal was added that exposes `SCORING_CONFIG` (indicator weights for RSI, MACD, Bollinger, volume, on-chain, sentiment, and AI) and `RISK_CONFIG` (max portfolio risk %, stop-loss %, take-profit %, max drawdown %) for direct in-browser tuning. Values are persisted to `localStorage` and applied at runtime without requiring a code change.
+
+**Centralized Configuration** (`js/config.js`): All scoring weights and risk thresholds that were previously scattered across `scoring.js` and other modules have been consolidated into `SCORING_CONFIG` and `RISK_CONFIG` objects in `config.js`. This is the single source of truth read by both the scoring engine and the settings panel.
+
+**Bug Fixes**:
+- *RSI Wilder's smoothing*: The RSI calculation in `js/indicators.js` was corrected to use Wilder's exponential moving average (smoothing factor `1/period`) instead of a simple average, bringing it in line with the standard definition.
+- *Backtester math*: Division-by-zero and floating-point edge cases in the backtester's return and drawdown calculations were resolved.
+- *CoinGecko OHLC*: The OHLC data parser in `js/api.js` was fixed to correctly map CoinGecko's array field order (`[timestamp, open, high, low, close]`), which had previously caused misaligned candlestick data.
 
 ### Implementation Timeline
 
