@@ -1,7 +1,7 @@
 // Bitcoin Smart HODL Buy Signal - Scoring System
 
 import { sigmoid, normalizeToScore } from './utils.js';
-import { RISK_THRESHOLDS, FEATURES, RISK_CONFIG } from './config.js';
+import { RISK_THRESHOLDS, FEATURES, RISK_CONFIG, SCORING_CONFIG } from './config.js';
 import { createRiskManager } from './risk/riskManager.js';
 import { calculateATR, getVolatilityRegime, calculateATRArray } from './risk/atr.js';
 
@@ -15,27 +15,25 @@ if (FEATURES.ENABLE_DYNAMIC_RISK) {
  * Compute momentum score (0-25) based on short-term signals
  */
 export function computeMomentumScore(indicators) {
+    const cfg = SCORING_CONFIG.momentum;
     let score = 0;
     let weights = 0;
 
-    // MACD Histogram (bullish if positive)
     if (indicators.macdHistogram !== null) {
-        const macdScore = sigmoid(indicators.macdHistogram, 0, 0.01) * 10;
+        const macdScore = sigmoid(indicators.macdHistogram, 0, 0.01) * cfg.macdWeight;
         score += macdScore;
-        weights += 10;
+        weights += cfg.macdWeight;
     }
 
-    // RSI oversold bonus (short-term reversal signal)
     if (indicators.rsi !== null) {
-        const rsiScore = normalizeToScore(indicators.rsi, 30, 20, true) * 0.08;
+        const rsiScore = normalizeToScore(indicators.rsi, cfg.rsiCenter, cfg.rsiRange, true) * (cfg.rsiWeight / 100);
         score += rsiScore;
-        weights += 8;
+        weights += cfg.rsiWeight;
     }
 
-    // Mempool congestion (low = bullish for accumulation)
     if (indicators.mempoolCongestion !== null) {
-        score += indicators.mempoolCongestion * 0.07;
-        weights += 7;
+        score += indicators.mempoolCongestion * (cfg.mempoolWeight / 100);
+        weights += cfg.mempoolWeight;
     }
 
     return weights > 0 ? (score / weights) * 25 : 0;
@@ -45,29 +43,27 @@ export function computeMomentumScore(indicators) {
  * Compute trend score (0-25) based on medium-term signals
  */
 export function computeTrendScore(indicators) {
+    const cfg = SCORING_CONFIG.trend;
     let score = 0;
     let weights = 0;
 
-    // Price vs SMA50 (below = accumulation opportunity)
     if (indicators.btcPrice && indicators.sma50) {
         const smaRatio = indicators.btcPrice / indicators.sma50;
-        const smaScore = normalizeToScore(smaRatio, 0.95, 0.1, true) * 0.10;
+        const smaScore = normalizeToScore(smaRatio, cfg.smaCenter, cfg.smaRange, true) * (cfg.smaRatioWeight / 100);
         score += smaScore;
-        weights += 10;
+        weights += cfg.smaRatioWeight;
     }
 
-    // Bollinger Band position (lower = better buy)
     if (indicators.bollingerPosition !== null) {
-        const bbScore = normalizeToScore(indicators.bollingerPosition, 20, 30, true) * 0.10;
+        const bbScore = normalizeToScore(indicators.bollingerPosition, cfg.bbCenter, cfg.bbRange, true) * (cfg.bollingerWeight / 100);
         score += bbScore;
-        weights += 10;
+        weights += cfg.bollingerWeight;
     }
 
-    // RSI trend
     if (indicators.rsi !== null) {
-        const rsiScore = normalizeToScore(indicators.rsi, 40, 20, true) * 0.05;
+        const rsiScore = normalizeToScore(indicators.rsi, 40, 20, true) * (cfg.rsiWeight / 100);
         score += rsiScore;
-        weights += 5;
+        weights += cfg.rsiWeight;
     }
 
     return weights > 0 ? (score / weights) * 25 : 0;
@@ -77,21 +73,20 @@ export function computeTrendScore(indicators) {
  * Compute sentiment score (0-25) based on market psychology
  */
 export function computeSentimentScore(indicators) {
+    const cfg = SCORING_CONFIG.sentiment;
     let score = 0;
     let weights = 0;
 
-    // Fear & Greed (extreme fear = buy opportunity)
     if (indicators.fearAndGreed !== null) {
-        const fngScore = normalizeToScore(indicators.fearAndGreed, 25, 30, true) * 0.20;
+        const fngScore = normalizeToScore(indicators.fearAndGreed, cfg.fngCenter, cfg.fngRange, true) * (cfg.fngWeight / 100);
         score += fngScore;
-        weights += 20;
+        weights += cfg.fngWeight;
     }
 
-    // Volume spike detection (unusual volume can indicate opportunity)
     if (indicators.volume24h !== null) {
-        const volumeNormalized = Math.min(100, (indicators.volume24h / 30000000000) * 100);
-        score += volumeNormalized * 0.05;
-        weights += 5;
+        const volumeNormalized = Math.min(100, (indicators.volume24h / cfg.volumeNormalizer) * 100);
+        score += volumeNormalized * (cfg.volumeWeight / 100);
+        weights += cfg.volumeWeight;
     }
 
     return weights > 0 ? (score / weights) * 25 : 0;
@@ -101,28 +96,26 @@ export function computeSentimentScore(indicators) {
  * Compute on-chain score (0-25) based on blockchain metrics
  */
 export function computeOnChainScore(indicators) {
+    const cfg = SCORING_CONFIG.onchain;
     let score = 0;
     let weights = 0;
 
-    // Network activity (healthy network = bullish)
     if (indicators.networkActivity !== null) {
-        const activityScore = Math.min(100, (indicators.networkActivity / 400000) * 100) * 0.10;
+        const activityScore = Math.min(100, (indicators.networkActivity / cfg.activityNormalizer) * 100) * (cfg.activityWeight / 100);
         score += activityScore;
-        weights += 10;
+        weights += cfg.activityWeight;
     }
 
-    // Unconfirmed transactions (lower = less congestion = better)
     if (indicators.unconfirmedTx !== null) {
-        const unconfirmedScore = normalizeToScore(indicators.unconfirmedTx, 0, 50000, true) * 0.08;
+        const unconfirmedScore = normalizeToScore(indicators.unconfirmedTx, 0, cfg.unconfirmedRange, true) * (cfg.unconfirmedWeight / 100);
         score += unconfirmedScore;
-        weights += 8;
+        weights += cfg.unconfirmedWeight;
     }
 
-    // Fee rate (lower = better for accumulation)
     if (indicators.feeRate !== null) {
-        const feeScore = normalizeToScore(indicators.feeRate, 1, 50, true) * 0.07;
+        const feeScore = normalizeToScore(indicators.feeRate, 1, cfg.feeRange, true) * (cfg.feeWeight / 100);
         score += feeScore;
-        weights += 7;
+        weights += cfg.feeWeight;
     }
 
     return weights > 0 ? (score / weights) * 25 : 0;

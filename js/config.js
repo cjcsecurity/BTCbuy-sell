@@ -25,6 +25,44 @@ export const RISK_THRESHOLDS = {
     Aggressive: { min: 35, multiplier: 1.15 }
 };
 
+/**
+ * Scoring weights and thresholds — read by scoring.js
+ * All magic numbers centralized here for transparency and UI configurability
+ */
+export const SCORING_CONFIG = {
+    momentum: {
+        macdWeight: 10,
+        rsiWeight: 8,
+        mempoolWeight: 7,
+        rsiCenter: 30,
+        rsiRange: 20
+    },
+    trend: {
+        smaRatioWeight: 10,
+        smaCenter: 0.95,
+        smaRange: 0.1,
+        bollingerWeight: 10,
+        bbCenter: 20,
+        bbRange: 30,
+        rsiWeight: 5
+    },
+    sentiment: {
+        fngWeight: 20,
+        fngCenter: 25,
+        fngRange: 30,
+        volumeWeight: 5,
+        volumeNormalizer: 30000000000
+    },
+    onchain: {
+        activityWeight: 10,
+        activityNormalizer: 400000,
+        unconfirmedWeight: 8,
+        unconfirmedRange: 50000,
+        feeWeight: 7,
+        feeRange: 50
+    }
+};
+
 export const STORAGE_KEYS = {
     LOG: 'btcBuySignalLog',
     API_KEY: 'openrouterApiKey',
@@ -87,7 +125,20 @@ export const RISK_CONFIG = {
     minRiskReward: 1.5,                  // Minimum 1.5:1 risk/reward
     maxPositionSize: 0.25,               // Maximum 25% of capital per position
     volatilityAdjustment: true,          // Enable volatility-based sizing
-    drawdownHalt: true                   // Halt trading at max drawdown
+    drawdownHalt: true,                  // Halt trading at max drawdown
+    // Volatility regime thresholds (ATR ratio to historical average)
+    volExtremeThreshold: 1.5,
+    volHighThreshold: 1.2,
+    volLowThreshold: 0.8,
+    volExtremeMultiplier: 0.5,
+    volHighMultiplier: 0.7,
+    volNormalMultiplier: 1.0,
+    volLowMultiplier: 1.2,
+    // Streak and correlation adjustments
+    streakReductionPerLoss: 0.2,
+    maxStreakReduction: 0.6,
+    correlationMaxReduction: 0.5,
+    maxTotalExposure: 0.5
 };
 
 /**
