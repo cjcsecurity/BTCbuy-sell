@@ -225,49 +225,36 @@ class MultiTimeframeAPI {
      */
     async fetchCoinGecko(symbol, config) {
         const coinId = symbol === 'BTC' ? 'bitcoin' : symbol.toLowerCase();
-        
-        // For daily data, use market_chart endpoint which supports more history
+
         if (config.interval === '1d') {
-            // CoinGecko market_chart supports up to 365 days with 'max' or specific days
-            const url = `${this.baseUrls.coingecko}/coins/${coinId}/market_chart?vs_currency=usd&days=${config.limit}&interval=daily`;
-            
-            debug(`[DEBUG] CoinGecko API URL: ${url}`);
-            debug(`[DEBUG] Requesting ${config.limit} days for ${symbol}`);
-            
-            const response = await fetch(url);
+            const ohlcUrl = `${this.baseUrls.coingecko}/coins/${coinId}/ohlc?vs_currency=usd&days=${config.limit}`;
+
+            debug(`CoinGecko OHLC URL: ${ohlcUrl}`);
+
+            const response = await fetch(ohlcUrl);
             if (!response.ok) {
                 throw new Error(`CoinGecko API error: ${response.status}`);
             }
 
-            const data = await response.json();
-            
-            debug(`[DEBUG] CoinGecko returned ${data.prices?.length || 0} price points`);
-            
-            // CoinGecko market_chart format: { prices: [[timestamp, price]], total_volumes: [[timestamp, volume]] }
-            if (!data.prices || data.prices.length === 0) {
-                throw new Error('CoinGecko returned no price data');
+            const ohlcData = await response.json();
+
+            debug(`CoinGecko returned ${ohlcData?.length || 0} OHLC candles`);
+
+            if (!ohlcData || ohlcData.length === 0) {
+                throw new Error('CoinGecko returned no OHLC data');
             }
-            
-            // Convert to OHLCV format (for daily data, we approximate OHLC from price points)
-            return data.prices.map((pricePoint, index) => {
-                const timestamp = pricePoint[0];
-                const price = pricePoint[1];
-                const volume = data.total_volumes?.[index]?.[1] || null;
-                
-                // For daily approximation: open = close of previous, high/low = same as close
-                // This is a simplification but works for backtesting
-                return {
-                    timestamp,
-                    open: price,
-                    high: price,
-                    low: price,
-                    close: price,
-                    volume
-                };
-            });
+
+            // CoinGecko OHLC format: [timestamp, open, high, low, close]
+            return ohlcData.map(candle => ({
+                timestamp: candle[0],
+                open: candle[1],
+                high: candle[2],
+                low: candle[3],
+                close: candle[4],
+                volume: null
+            }));
         }
-        
-        // For other timeframes, CoinGecko doesn't support well
+
         throw new Error('CoinGecko only supports daily timeframe');
     }
 
@@ -313,7 +300,8 @@ class MultiTimeframeAPI {
                 priceChange24h: this.calculatePriceChange(sorted),
                 avgVolume: volumes.length > 0 ? volumes.reduce((a, b) => a + b, 0) / volumes.length : null,
                 high24h: Math.max(...sorted.slice(-24).map(d => d.high)),
-                low24h: Math.min(...sorted.slice(-24).map(d => d.low))
+                low24h: Math.min(...sorted.slice(-24).map(d => d.low)),
+                ohlcQuality: data.every(d => d.high !== d.low || d.open !== d.close) ? 'full' : 'price-only'
             }
         };
     }
