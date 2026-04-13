@@ -100,13 +100,15 @@ function updateMainGauge(appState) {
     
     if (appState.loading) {
         finalScoreEl.textContent = '--';
-        gaugeLabelEl.textContent = 'Loading...';
+        finalScoreEl.classList.add('animate-pulse');
+        gaugeLabelEl.textContent = 'Fetching data...';
     } else if (appState.error) {
         finalScoreEl.textContent = 'Err';
         finalScoreEl.classList.add('text-red-500');
         gaugeLabelEl.textContent = 'Data Fetch Failed';
     } else {
         const score = appState.score.final;
+        finalScoreEl.classList.remove('animate-pulse');
         finalScoreEl.textContent = score;
         finalScoreEl.classList.remove('text-red-500');
 

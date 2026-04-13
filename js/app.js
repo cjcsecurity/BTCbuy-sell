@@ -220,14 +220,21 @@ async function initializeModelSelector() {
  * Fetch all data and update UI
  */
 async function fetchData() {
+    const backtestBtn = document.getElementById('run-backtest');
+    const aiBtn = document.getElementById('get-ai-analysis');
+    if (backtestBtn) backtestBtn.disabled = true;
+    if (aiBtn) aiBtn.disabled = true;
+
     await fetchAllData(appState);
     computeScore(appState);
-    
-    // Save log to localStorage
+
     localStorage.setItem(STORAGE_KEYS.LOG, JSON.stringify(appState.log));
-    
+
     updateUI(appState);
     updateCharts(appState);
+
+    if (backtestBtn) backtestBtn.disabled = false;
+    if (aiBtn) aiBtn.disabled = false;
 }
 
 /**
