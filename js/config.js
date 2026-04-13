@@ -208,22 +208,20 @@ export const PHASE1_STORAGE_KEYS = {
 
 // ====== PHASE 2: DATA INTEGRATION & FEATURE ENGINEERING ======
 
-/**
- * Phase 2 Feature Flags
- */
-export const PHASE2_FEATURES = {
-    ENABLE_MULTI_TIMEFRAME: true,        // Multi-timeframe price data
-    ENABLE_ONCHAIN: true,                // On-chain metrics (Glassnode)
-    ENABLE_DERIVATIVES: true,            // Derivatives data (Binance/Deribit)
-    ENABLE_MACRO: true,                  // Macro indicators (FRED/Yahoo)
-    ENABLE_SENTIMENT: true,              // Sentiment analysis (LunarCrush)
-    ENABLE_CACHING: true,                // IndexedDB caching
-    ENABLE_TECHNICAL_FEATURES: true,     // Enhanced technical analysis
-    SHOW_ONCHAIN_PANEL: true,            // Display on-chain metrics panel
-    SHOW_DERIVATIVES_PANEL: true,        // Display derivatives panel
-    SHOW_MACRO_PANEL: true,              // Display macro environment panel
-    SHOW_SENTIMENT_PANEL: true           // Display sentiment panel
-};
+// Phase 2 feature flags — stubs removed, kept commented for future re-add
+// export const PHASE2_FEATURES = {
+//     ENABLE_MULTI_TIMEFRAME: true,
+//     ENABLE_ONCHAIN: true,
+//     ENABLE_DERIVATIVES: true,
+//     ENABLE_MACRO: true,
+//     ENABLE_SENTIMENT: true,
+//     ENABLE_CACHING: true,
+//     ENABLE_TECHNICAL_FEATURES: true,
+//     SHOW_ONCHAIN_PANEL: true,
+//     SHOW_DERIVATIVES_PANEL: true,
+//     SHOW_MACRO_PANEL: true,
+//     SHOW_SENTIMENT_PANEL: true
+// };
 
 /**
  * Data Source Configuration
