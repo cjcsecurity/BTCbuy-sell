@@ -187,11 +187,228 @@ export function calculateBollingerBandsArray(prices, period = 20, stdDev = 2) {
  */
 export function calculateSMAArray(prices, period = 50) {
     if (!prices || prices.length < period) return [];
-    
+
     const smaArray = [];
     for (let i = period - 1; i < prices.length; i++) {
         const slice = prices.slice(i - period + 1, i + 1);
         smaArray.push(slice.reduce((a, b) => a + b, 0) / period);
     }
     return smaArray;
+}
+
+/**
+ * Calculate ADX (Average Directional Index) for trend strength
+ * Returns ADX value (0-100) or null if insufficient data
+ * Requires at least period * 2 + 1 bars of OHLC data
+ */
+export function calculateADX(ohlc, period = 14) {
+    const minBars = period * 2 + 1;
+    if (!ohlc || ohlc.length < minBars) {
+        debug(`Not enough OHLC data to calculate ADX. Need at least ${minBars} data points, got ${ohlc?.length}`);
+        return null;
+    }
+
+    const highs = ohlc.map(data => data[2]);
+    const lows = ohlc.map(data => data[3]);
+    const closes = ohlc.map(data => data[4]);
+
+    // Calculate +DM, -DM, and True Range for each bar
+    const plusDM = [];
+    const minusDM = [];
+    const trueRange = [];
+
+    for (let i = 1; i < ohlc.length; i++) {
+        const upMove = highs[i] - highs[i - 1];
+        const downMove = lows[i - 1] - lows[i];
+
+        plusDM.push(upMove > downMove && upMove > 0 ? upMove : 0);
+        minusDM.push(downMove > upMove && downMove > 0 ? downMove : 0);
+
+        const tr = Math.max(
+            highs[i] - lows[i],
+            Math.abs(highs[i] - closes[i - 1]),
+            Math.abs(lows[i] - closes[i - 1])
+        );
+        trueRange.push(tr);
+    }
+
+    // Wilder's smoothing for +DM, -DM, and TR (seed with simple sum of first period)
+    let smoothPlusDM = plusDM.slice(0, period).reduce((sum, val) => sum + val, 0);
+    let smoothMinusDM = minusDM.slice(0, period).reduce((sum, val) => sum + val, 0);
+    let smoothTR = trueRange.slice(0, period).reduce((sum, val) => sum + val, 0);
+
+    const dxValues = [];
+
+    // First DI values
+    const plusDI = (smoothPlusDM / smoothTR) * 100;
+    const minusDI = (smoothMinusDM / smoothTR) * 100;
+    const diSum = plusDI + minusDI;
+    dxValues.push(diSum === 0 ? 0 : (Math.abs(plusDI - minusDI) / diSum) * 100);
+
+    // Continue Wilder's smoothing for remaining bars
+    for (let i = period; i < plusDM.length; i++) {
+        smoothPlusDM = smoothPlusDM - (smoothPlusDM / period) + plusDM[i];
+        smoothMinusDM = smoothMinusDM - (smoothMinusDM / period) + minusDM[i];
+        smoothTR = smoothTR - (smoothTR / period) + trueRange[i];
+
+        const pDI = (smoothPlusDM / smoothTR) * 100;
+        const mDI = (smoothMinusDM / smoothTR) * 100;
+        const sum = pDI + mDI;
+        dxValues.push(sum === 0 ? 0 : (Math.abs(pDI - mDI) / sum) * 100);
+    }
+
+    if (dxValues.length < period) return null;
+
+    // First ADX is simple average of first period DX values
+    let adx = dxValues.slice(0, period).reduce((sum, val) => sum + val, 0) / period;
+
+    // Wilder's smoothing for ADX
+    for (let i = period; i < dxValues.length; i++) {
+        adx = (adx * (period - 1) + dxValues[i]) / period;
+    }
+
+    return adx;
+}
+
+/**
+ * Calculate Stochastic RSI
+ * Uses existing calculateRSIArray for RSI values, then applies stochastic formula
+ * Returns { k, d } values (0-100) or { k: null, d: null }
+ */
+export function calculateStochRSI(ohlc, rsiPeriod = 14, stochPeriod = 14, kSmooth = 3, dSmooth = 3) {
+    const rsiValues = calculateRSIArray(ohlc, rsiPeriod);
+
+    if (!rsiValues || rsiValues.length < stochPeriod + kSmooth + dSmooth - 2) {
+        debug(`Not enough RSI data to calculate StochRSI. Got ${rsiValues?.length} RSI values`);
+        return { k: null, d: null };
+    }
+
+    // Apply stochastic formula to RSI values
+    const stochRSI = [];
+    for (let i = stochPeriod - 1; i < rsiValues.length; i++) {
+        const slice = rsiValues.slice(i - stochPeriod + 1, i + 1);
+        const lowest = Math.min(...slice);
+        const highest = Math.max(...slice);
+        const range = highest - lowest;
+        stochRSI.push(range === 0 ? 50 : ((rsiValues[i] - lowest) / range) * 100);
+    }
+
+    if (stochRSI.length < kSmooth) return { k: null, d: null };
+
+    // Smooth %K with SMA
+    const smoothedK = [];
+    for (let i = kSmooth - 1; i < stochRSI.length; i++) {
+        const slice = stochRSI.slice(i - kSmooth + 1, i + 1);
+        smoothedK.push(slice.reduce((a, b) => a + b, 0) / kSmooth);
+    }
+
+    if (smoothedK.length < dSmooth) return { k: null, d: null };
+
+    // Calculate %D as SMA of smoothed %K
+    const dSlice = smoothedK.slice(-dSmooth);
+    const d = dSlice.reduce((a, b) => a + b, 0) / dSmooth;
+    const k = smoothedK[smoothedK.length - 1];
+
+    return { k, d };
+}
+
+/**
+ * Calculate VWAP (Volume Weighted Average Price)
+ * Returns VWAP value or null if insufficient data
+ */
+export function calculateVWAP(ohlc, volumes, period = 20) {
+    if (!ohlc || !volumes || ohlc.length < period || volumes.length < period) {
+        debug(`Not enough data to calculate VWAP. Need at least ${period} data points`);
+        return null;
+    }
+
+    const recentOHLC = ohlc.slice(-period);
+    const recentVolumes = volumes.slice(-period);
+
+    let cumulativeTPV = 0;
+    let cumulativeVolume = 0;
+
+    for (let i = 0; i < period; i++) {
+        const high = recentOHLC[i][2];
+        const low = recentOHLC[i][3];
+        const close = recentOHLC[i][4];
+        const typicalPrice = (high + low + close) / 3;
+        const volume = recentVolumes[i];
+
+        cumulativeTPV += typicalPrice * volume;
+        cumulativeVolume += volume;
+    }
+
+    if (cumulativeVolume === 0) return null;
+
+    return cumulativeTPV / cumulativeVolume;
+}
+
+/**
+ * Calculate OBV (On-Balance Volume) with trend detection
+ * Returns { obv, obvTrend } where obvTrend is 'rising', 'falling', or 'flat'
+ */
+export function calculateOBV(closes, volumes) {
+    if (!closes || !volumes || closes.length < 2 || volumes.length < 2) {
+        debug(`Not enough data to calculate OBV. Need at least 2 data points`);
+        return { obv: 0, obvTrend: 'flat' };
+    }
+
+    const len = Math.min(closes.length, volumes.length);
+    const obvArray = [0];
+
+    for (let i = 1; i < len; i++) {
+        if (closes[i] > closes[i - 1]) {
+            obvArray.push(obvArray[i - 1] + volumes[i]);
+        } else if (closes[i] < closes[i - 1]) {
+            obvArray.push(obvArray[i - 1] - volumes[i]);
+        } else {
+            obvArray.push(obvArray[i - 1]);
+        }
+    }
+
+    const obv = obvArray[obvArray.length - 1];
+
+    // Determine trend from last 10 OBV values
+    let obvTrend = 'flat';
+    const trendLen = Math.min(10, obvArray.length);
+    if (trendLen >= 2) {
+        const recentOBV = obvArray.slice(-trendLen);
+        const half = Math.floor(recentOBV.length / 2);
+        const firstHalf = recentOBV.slice(0, half);
+        const secondHalf = recentOBV.slice(half);
+
+        const firstAvg = firstHalf.reduce((a, b) => a + b, 0) / firstHalf.length;
+        const secondAvg = secondHalf.reduce((a, b) => a + b, 0) / secondHalf.length;
+
+        const diff = secondAvg - firstAvg;
+        const threshold = Math.abs(firstAvg) * 0.01 || 1;
+
+        if (diff > threshold) {
+            obvTrend = 'rising';
+        } else if (diff < -threshold) {
+            obvTrend = 'falling';
+        }
+    }
+
+    return { obv, obvTrend };
+}
+
+/**
+ * Calculate volume relative to its moving average
+ * Returns ratio of current volume to MA(volumes, period), or null
+ * Ratio > 1 means above-average volume
+ */
+export function calculateVolumeRelativeToMA(volumes, period = 20) {
+    if (!volumes || volumes.length < period) {
+        debug(`Not enough volume data. Need at least ${period} data points, got ${volumes?.length}`);
+        return null;
+    }
+
+    const recentVolumes = volumes.slice(-period);
+    const ma = recentVolumes.reduce((a, b) => a + b, 0) / period;
+
+    if (ma === 0) return null;
+
+    return volumes[volumes.length - 1] / ma;
 }

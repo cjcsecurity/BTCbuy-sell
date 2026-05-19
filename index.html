@@ -4,9 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bitcoin Smart HODL Buy Signal Dashboard</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; img-src 'self' data: https:; connect-src 'self' https://api.coingecko.com https://api.alternative.me https://mempool.space https://api.coinpaprika.com https://blockchain.info https://openrouter.ai https://api.binance.com https://api.exchange.coinbase.com; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none';">
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" integrity="sha384-zPzbVRXfR492Sd5D+HydTYCxxgHAfgVO8KERbLlpeH5unsmbAEXrscGUUqLZG9BM" crossorigin="anonymous"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -16,7 +17,7 @@
     <main class="container mx-auto p-4 sm:p-6 lg:p-8">
         <header class="text-center mb-8">
             <h1 class="text-3xl sm:text-4xl font-bold text-white">Bitcoin Smart HODL Buy Signal</h1>
-            <p class="text-gray-400 mt-2">ML-Inspired Multi-Factor Analysis with AI Intelligence</p>
+            <p class="text-gray-400 mt-2">Multi-factor technical + on-chain analysis</p>
         </header>
 
         <div id="dashboard-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -27,7 +28,7 @@
                     <div class="tooltip-wrapper">
                         <span class="info-icon">ⓘ</span>
                         <div class="info-tooltip tooltip-bottom">
-                            Composite buy signal score (0-100) calculated from multiple technical and on-chain indicators. Higher scores (70+) suggest stronger buy signals, while lower scores suggest waiting for better opportunities. This score adapts based on your selected risk tolerance.
+                            Composite score (0-100) from technical and on-chain indicators. 70+ = strong buy signal, lower = maybe wait. Weights shift based on your risk tolerance setting.
                         </div>
                     </div>
                 </h2>
@@ -51,7 +52,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-bottom">
-                                    Momentum score measures the strength and velocity of price movement using RSI and MACD indicators. High momentum indicates strong buying pressure, while low momentum suggests weakening trends.
+                                    Based on RSI and MACD. High = strong buying pressure, low = trend losing steam.
                                 </div>
                             </div>
                         </span>
@@ -63,7 +64,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-bottom">
-                                    Trend score analyzes the direction and strength of Bitcoin's price movement using moving averages (SMA) and Bollinger Bands. Higher scores indicate strong upward trends, while lower scores suggest sideways or downward trends.
+                                    Direction and strength via SMA and Bollinger Bands. Higher = solid uptrend, lower = sideways or down.
                                 </div>
                             </div>
                         </span>
@@ -75,7 +76,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-bottom">
-                                    Sentiment score is derived from the Fear & Greed Index, which aggregates market emotions. Extreme fear (low scores) often presents buying opportunities, while extreme greed (high scores) may signal caution.
+                                    From the Fear & Greed Index. Extreme fear = classic buy-the-dip territory. Extreme greed = maybe cool it.
                                 </div>
                             </div>
                         </span>
@@ -87,7 +88,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-bottom">
-                                    On-chain score evaluates Bitcoin network health using mempool congestion, network activity, and transaction volume. These metrics provide insights into actual blockchain usage and network strength.
+                                    Network health from mempool congestion, tx count, and volume. Tells you what's actually happening on-chain vs. just price action.
                                 </div>
                             </div>
                         </span>
@@ -99,15 +100,42 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-bottom">
-                                    Confidence level indicates the reliability of the buy signal based on data availability and quality. Higher confidence (80%+) means more data sources are online and providing consistent signals.
+                                    How much data we actually got. 80%+ means most sources came back and agree. Low confidence = take the score with a grain of salt.
                                 </div>
                             </div>
                         </span>
                         <span id="confidence-level" class="font-semibold text-white">--</span>
                     </div>
                 </div>
-                
+
+                <!-- Score Sparkline -->
+                <div class="pt-2 border-t border-gray-700 mt-2 w-full">
+                    <div class="flex justify-between items-center text-sm">
+                        <span class="text-gray-400">Trend:</span>
+                        <span id="score-trend-arrow" class="text-lg font-bold">--</span>
+                    </div>
+                    <canvas id="score-sparkline" width="200" height="40" class="w-full mt-1"></canvas>
+                </div>
+
                 <button id="refresh-button" class="mt-4 py-2 px-6 bg-blue-600 hover:bg-blue-700 rounded-md font-semibold transition">Refresh</button>
+
+                <!-- Auto-Refresh Controls -->
+                <div id="auto-refresh-controls" class="mt-3 w-full">
+                    <div class="flex items-center justify-between text-sm">
+                        <label class="text-gray-400" for="auto-refresh-select">Auto-Refresh:</label>
+                        <select id="auto-refresh-select"
+                                class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                            <option value="0">Off</option>
+                            <option value="60000">1 min</option>
+                            <option value="300000">5 min</option>
+                            <option value="900000">15 min</option>
+                            <option value="1800000">30 min</option>
+                        </select>
+                    </div>
+                    <div id="auto-refresh-countdown" class="text-center text-xs text-gray-500 mt-1 hidden">
+                        Next refresh in <span id="countdown-value">--</span>
+                    </div>
+                </div>
             </div>
 
             <!-- Indicators & Controls Column -->
@@ -119,7 +147,7 @@
                         <div class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
                             <div class="info-tooltip tooltip-top">
-                                Risk tolerance adjusts how the scoring algorithm weights different indicators. Conservative mode requires stronger signals, Balanced provides standard weighting, and Aggressive mode is more sensitive to early buy signals.
+                                Changes how the score weights each indicator. Conservative = needs strong confirmation. Balanced = standard weights. Aggressive = triggers on weaker signals.
                             </div>
                         </div>
                     </h3>
@@ -140,6 +168,19 @@
                     <div id="settings-panel-content" class="mt-4 hidden"></div>
                 </div>
 
+                <!-- Export / Import Buttons -->
+                <div class="bg-gray-800 p-4 rounded-lg shadow-lg">
+                    <h3 class="text-sm font-semibold text-white mb-2">Data Management</h3>
+                    <div class="flex flex-wrap gap-2">
+                        <button id="btn-export-settings" class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white">Export Settings</button>
+                        <label class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white cursor-pointer">
+                            Import Settings
+                            <input type="file" id="btn-import-settings" accept=".json" class="hidden">
+                        </label>
+                        <button id="btn-export-history" class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white">Export History CSV</button>
+                    </div>
+                </div>
+
                 <!-- Data Source Status -->
                 <div class="bg-gray-800 p-4 rounded-lg shadow-lg">
                     <h3 class="section-header-with-info text-sm font-semibold text-white mb-2">
@@ -147,7 +188,7 @@
                         <div class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
                             <div class="info-tooltip tooltip-top">
-                                Real-time status of external data providers. Green checkmarks indicate successful data retrieval, while red X marks show unavailable sources. The system continues with partial data when sources are offline.
+                                Status of each API we pull from. Green = got data, red = that source is down. Dashboard still works with partial data.
                             </div>
                         </div>
                     </h3>
@@ -162,7 +203,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Current Bitcoin price in USD from CoinGecko. This is the base metric around which all other technical indicators are calculated.
+                                    Current BTC/USD from CoinGecko. Everything else is calculated off this.
                                 </div>
                             </div>
                         </h4>
@@ -174,7 +215,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    50-day Simple Moving Average smooths out short-term price fluctuations to reveal medium-term trends. When BTC price is above the SMA, it's considered bullish; below is bearish.
+                                    50-day Simple Moving Average. Price above it = bullish, below = bearish. Filters out day-to-day noise.
                                 </div>
                             </div>
                         </h4>
@@ -186,7 +227,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Alternative.me Fear & Greed Index (0-100) measures overall market sentiment. Values 0-24 indicate 'Extreme Fear' (potential buy opportunity), 75-100 'Extreme Greed' (potential caution zone).
+                                    Alternative.me Fear & Greed Index (0-100). 0-24 = Extreme Fear (historically a decent entry). 75-100 = Extreme Greed (be careful).
                                 </div>
                             </div>
                         </h4>
@@ -198,7 +239,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Relative Strength Index (0-100) measures the speed and magnitude of price changes. RSI below 30 suggests oversold conditions (potential buy signal), above 70 indicates overbought conditions.
+                                    Relative Strength Index (0-100). Below 30 = oversold, might be a buy. Above 70 = overbought, probably not the time.
                                 </div>
                             </div>
                         </h4>
@@ -210,7 +251,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Moving Average Convergence Divergence histogram shows the relationship between two moving averages. 'Bullish' signals indicate positive momentum, 'Bearish' suggests negative momentum.
+                                    MACD histogram -- difference between fast and slow EMAs. Bullish = positive momentum, Bearish = losing it.
                                 </div>
                             </div>
                         </h4>
@@ -222,7 +263,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Bollinger Bands measure price volatility and relative price levels. 'Lower' (<20%) indicates potentially oversold, 'Mid' (20-80%) shows normal range, 'Upper' (>80%) suggests potentially overbought.
+                                    Where price sits within the Bollinger Bands. Lower (&lt;20%) = likely oversold, Mid (20-80%) = normal, Upper (&gt;80%) = likely overbought.
                                 </div>
                             </div>
                         </h4>
@@ -234,7 +275,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Mempool congestion indicates how busy the Bitcoin network is. 'Low' congestion means transactions are processing quickly with low fees, suggesting healthy network conditions.
+                                    How backed up the mempool is. Low = txs clearing fast, fees cheap. High = network is slammed.
                                 </div>
                             </div>
                         </h4>
@@ -246,7 +287,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Number of unconfirmed transactions in the Bitcoin mempool. Higher activity can indicate increased network usage and interest in Bitcoin.
+                                    Unconfirmed tx count in the mempool. More txs = more people using the network.
                                 </div>
                             </div>
                         </h4>
@@ -258,7 +299,7 @@
                             <div class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
                                 <div class="info-tooltip tooltip-top">
-                                    Total Bitcoin trading volume across exchanges in the last 24 hours (in USD). High volume confirms price movements and indicates strong market participation.
+                                    24h trading volume across exchanges (USD). High volume = price moves have conviction behind them.
                                 </div>
                             </div>
                         </h4>
@@ -273,7 +314,7 @@
             <h2 class="text-xl font-semibold text-white mb-2">
                 🎯 Dynamic Risk Parameters
             </h2>
-            <p class="text-sm text-gray-400 mb-4">This section shows ATR-based position sizing with dynamic stop loss and take profit levels that adjust to market volatility.</p>
+            <p class="text-sm text-gray-400 mb-4">ATR-based position sizing. Stop loss and take profit levels adjust with volatility.</p>
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
                     <p class="text-sm text-gray-400">ATR (14)</p>
@@ -314,7 +355,7 @@
                     Run Backtest
                 </button>
             </div>
-            <p class="text-sm text-gray-400 mb-4">This performs walk-forward optimization by training on in-sample data and testing on out-of-sample periods to prevent overfitting.</p>
+            <p class="text-sm text-gray-400 mb-4">Walk-forward optimization: trains on in-sample data, tests on out-of-sample periods. Helps catch overfitting.</p>
             
             <!-- Backtest Configuration -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -378,7 +419,7 @@
                         <div class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
                             <div class="info-tooltip tooltip-top">
-                                AI-powered analysis combines all indicator data with natural language processing to provide trading recommendations. The AI considers market context, historical patterns, and current metrics to generate actionable insights.
+                                Sends all indicator data to the selected LLM for a second opinion. The model sees the same numbers you do and gives its read on the setup.
                             </div>
                         </div>
                     </h2>
@@ -406,18 +447,18 @@
             <!-- AI Model Selector -->
             <div class="mb-4">
                 <label class="section-header-with-info block text-sm text-gray-400 mb-2">
-                    AI Model Selection
+                    Model
                     <div class="tooltip-wrapper">
                         <span class="info-icon">ⓘ</span>
                         <div class="info-tooltip tooltip-top">
-                            Select which AI model analyzes your data. Different models offer varying analysis styles: some are more conservative, others more aggressive. More advanced models provide deeper insights.
+                            Pick which model reviews your data. They each have different tendencies -- some lean cautious, others more aggressive.
                         </div>
                     </div>
                 </label>
                 <select id="ai-model-selector" class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:border-purple-500">
                     <!-- Options will be populated by JavaScript -->
                 </select>
-                <p class="text-xs text-gray-500 mt-1">Different models offer varying analysis styles and capabilities</p>
+                <p class="text-xs text-gray-500 mt-1">Each model has its own style and tradeoffs</p>
             </div>
 
             <!-- AI Analysis Display -->
@@ -438,7 +479,7 @@
                                 <div class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
                                     <div class="info-tooltip tooltip-top">
-                                        How confident the AI is in its recommendation (0-100%). Higher confidence suggests the AI has identified clear patterns and consistent signals.
+                                        Model's self-reported confidence (0-100%). Higher means the indicators lined up more clearly in its view.
                                     </div>
                                 </div>
                             </p>
@@ -450,7 +491,7 @@
                                 <div class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
                                     <div class="info-tooltip tooltip-top">
-                                        AI's evaluation of current market risk (Low/Medium/High). This considers volatility, trend strength, and potential downside. Higher risk suggests using appropriate position sizing.
+                                        Model's take on current market risk (Low/Medium/High) based on volatility, trend strength, and downside potential. Size accordingly.
                                     </div>
                                 </div>
                             </p>
@@ -462,7 +503,7 @@
                                 <div class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
                                     <div class="info-tooltip tooltip-top">
-                                        Recommended holding period for the suggested position (Short/Medium/Long-term). Short-term suggests days to weeks, medium-term weeks to months, and long-term several months or more.
+                                        How long the model thinks you'd want to hold (Short = days-weeks, Medium = weeks-months, Long = months+).
                                     </div>
                                 </div>
                             </p>
@@ -498,7 +539,7 @@
                                 <div class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
                                     <div class="info-tooltip tooltip-top">
-                                        Interactive price chart showing BTC price (candlesticks), 50-day Simple Moving Average (trend line), and Bollinger Bands (volatility envelope). Price touching lower Bollinger Band often signals oversold conditions.
+                                        BTC price with 50-day SMA and Bollinger Bands overlaid. Price touching the lower band often means oversold.
                                     </div>
                                 </div>
                             </h3>
@@ -526,7 +567,7 @@
                                 <div class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
                                     <div class="info-tooltip tooltip-top">
-                                        Dual momentum oscillator chart displaying RSI (Relative Strength Index) and MACD with reference lines. RSI shows overbought (>70) and oversold (<30) levels. MACD displays trend momentum with signal line crossovers.
+                                        RSI and MACD plotted together with reference lines. RSI: overbought &gt;70, oversold &lt;30. MACD: watch for signal line crossovers.
                                     </div>
                                 </div>
                             </h3>
@@ -555,13 +596,50 @@
                 <div class="tooltip-wrapper">
                     <span class="info-icon">ⓘ</span>
                     <div class="info-tooltip tooltip-top">
-                        Historical record of the last 10 buy signal calculations showing score, risk mode, confidence level, and timestamp. Track how signals have evolved over time.
+                        Last 10 calculations with score, risk mode, confidence, and timestamp. Useful for seeing how the signal has been trending.
                     </div>
                 </div>
             </h2>
             <div id="score-log" class="space-y-2 text-gray-400">
                 <p>No calculations yet.</p>
             </div>
+        </div>
+
+        <!-- Alert System -->
+        <div class="mt-8 bg-gray-800 p-6 rounded-lg shadow-lg">
+            <h2 class="text-xl font-semibold text-white mb-4">Alert Rules</h2>
+
+            <!-- Add Rule Form -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+                <select id="alert-type" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                    <option value="score">Score</option>
+                    <option value="price">Price</option>
+                    <option value="rsi">RSI</option>
+                    <option value="fng">Fear & Greed</option>
+                </select>
+                <select id="alert-direction" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                    <option value="above">Crosses Above</option>
+                    <option value="below">Drops Below</option>
+                </select>
+                <input type="number" id="alert-threshold" placeholder="Value"
+                       class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                <button id="add-alert-rule" class="px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded text-white text-xs font-semibold">
+                    Add Rule
+                </button>
+            </div>
+
+            <!-- Active Rules -->
+            <div id="alert-rules-list" class="space-y-1 text-sm text-gray-400 mb-4">
+                <p>No alert rules configured.</p>
+            </div>
+
+            <!-- Alert History -->
+            <details class="mt-2">
+                <summary class="text-sm text-gray-400 cursor-pointer hover:text-gray-300">Alert History</summary>
+                <div id="alert-history-list" class="mt-2 space-y-1 text-xs text-gray-500 max-h-40 overflow-y-auto">
+                    <p>No alerts fired yet.</p>
+                </div>
+            </details>
         </div>
     </main>
 

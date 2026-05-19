@@ -11,12 +11,12 @@ export function updateUI(appState) {
     updateMainGauge(appState);
     updateDataStatus(appState);
     updateScoreLog(appState);
-    
+
     // Update Phase 1 features if enabled
     if (FEATURES.SHOW_RISK_PARAMS && appState.score.riskParams) {
         updateRiskParameters(appState.score.riskParams);
     }
-    
+
     if (FEATURES.SHOW_ADVANCED_METRICS && appState.advancedMetrics) {
         updateAdvancedMetrics(appState.advancedMetrics);
     }
@@ -30,7 +30,7 @@ function updateIndicatorCards(appState) {
     document.getElementById('sma-50').textContent = formatCurrency(appState.indicators.sma50);
     document.getElementById('fear-greed').textContent = appState.indicators.fearAndGreed != null ? `${appState.indicators.fearAndGreed}` : '--';
     document.getElementById('rsi').textContent = formatNumber(appState.indicators.rsi);
-    
+
     // MACD Signal
     const macdEl = document.getElementById('macd-signal');
     if (appState.indicators.macdHistogram !== null) {
@@ -85,19 +85,19 @@ function updateIndicatorCards(appState) {
 function updateMainGauge(appState) {
     const finalScoreEl = document.getElementById('final-score');
     const gaugeLabelEl = document.getElementById('gauge-label');
-    
+
     // Update sub-scores
-    document.getElementById('momentum-score').textContent = 
+    document.getElementById('momentum-score').textContent =
         appState.score.momentum ? appState.score.momentum.toFixed(1) : '--';
-    document.getElementById('trend-score').textContent = 
+    document.getElementById('trend-score').textContent =
         appState.score.trend ? appState.score.trend.toFixed(1) : '--';
-    document.getElementById('sentiment-score').textContent = 
+    document.getElementById('sentiment-score').textContent =
         appState.score.sentiment ? appState.score.sentiment.toFixed(1) : '--';
-    document.getElementById('onchain-score').textContent = 
+    document.getElementById('onchain-score').textContent =
         appState.score.onchain ? appState.score.onchain.toFixed(1) : '--';
-    document.getElementById('confidence-level').textContent = 
+    document.getElementById('confidence-level').textContent =
         appState.score.confidence ? `${appState.score.confidence}%` : '--';
-    
+
     if (appState.loading) {
         finalScoreEl.textContent = '--';
         finalScoreEl.classList.add('animate-pulse');
@@ -117,7 +117,7 @@ function updateMainGauge(appState) {
         else if (score >= 50) label = 'Buy';
         else if (score >= 30) label = 'Neutral';
         gaugeLabelEl.textContent = label;
-        
+
         updateGaugeVisual(score);
     }
 }
@@ -136,12 +136,14 @@ function updateGaugeVisual(score) {
     if (score >= 70) strokeColor = '#22c55e'; // green-500 (Strong Buy)
     else if (score >= 50) strokeColor = '#10b981'; // green-600 (Buy)
     else if (score >= 30) strokeColor = '#f59e0b'; // yellow-500 (Neutral)
-    
+
     ring.setAttribute('stroke', strokeColor);
 }
 
 /**
  * Update data source status
+ * SECURITY FIX (MEDIUM): replaced innerHTML template interpolation with DOM construction
+ * to prevent XSS from attacker-controlled name values.
  */
 function updateDataStatus(appState) {
     const statusContainer = document.getElementById('data-status');
@@ -153,32 +155,57 @@ function updateDataStatus(appState) {
         { name: 'Blockchain', key: 'blockchain' }
     ];
 
-    statusContainer.innerHTML = statuses.map(({ name, key }) => {
+    statusContainer.textContent = '';
+    statuses.forEach(({ name, key }) => {
         const status = appState.dataStatus[key];
-        const bgColor = status ? 'bg-green-600' : 'bg-red-600';
-        const icon = status ? '✓' : '✗';
-        return `<span class="${bgColor} px-2 py-1 rounded">${icon} ${name}</span>`;
-    }).join('');
+        const span = document.createElement('span');
+        span.className = (status ? 'bg-green-600' : 'bg-red-600') + ' px-2 py-1 rounded';
+        span.textContent = (status ? '\u2713' : '\u2717') + ' ' + name;
+        statusContainer.appendChild(span);
+    });
 }
 
 /**
  * Update score log
+ * SECURITY FIX (HIGH): replaced innerHTML template-literal (entry.score,
+ * entry.aggressiveness, entry.confidence from localStorage) with DOM construction.
  */
 function updateScoreLog(appState) {
     const logContainer = document.getElementById('score-log');
     if (appState.log.length === 0) {
-        logContainer.innerHTML = '<p>No calculations yet.</p>';
+        logContainer.textContent = '';
+        const p = document.createElement('p');
+        p.textContent = 'No calculations yet.';
+        logContainer.appendChild(p);
     } else {
-        logContainer.innerHTML = appState.log.map(entry => {
+        logContainer.textContent = '';
+        appState.log.forEach(entry => {
             const date = new Date(entry.timestamp);
             const formattedDate = `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-            const confidence = entry.confidence ? ` • ${entry.confidence}% confidence` : '';
-            return `
-            <div class="flex justify-between items-center bg-gray-700 p-2 rounded-md text-sm">
-                <span>Score: <span class="font-bold text-white">${entry.score}</span> (${entry.aggressiveness}${confidence})</span>
-                <span>${formattedDate}</span>
-            </div>
-        `}).join('');
+
+            const row = document.createElement('div');
+            row.className = 'flex justify-between items-center bg-gray-700 p-2 rounded-md text-sm';
+
+            const leftSpan = document.createElement('span');
+            leftSpan.appendChild(document.createTextNode('Score: '));
+
+            const scoreBold = document.createElement('span');
+            scoreBold.className = 'font-bold text-white';
+            scoreBold.textContent = entry.score;
+            leftSpan.appendChild(scoreBold);
+
+            const aggrText = entry.confidence
+                ? ` (${entry.aggressiveness} \u2022 ${entry.confidence}% confidence)`
+                : ` (${entry.aggressiveness})`;
+            leftSpan.appendChild(document.createTextNode(aggrText));
+
+            const rightSpan = document.createElement('span');
+            rightSpan.textContent = formattedDate;
+
+            row.appendChild(leftSpan);
+            row.appendChild(rightSpan);
+            logContainer.appendChild(row);
+        });
     }
 }
 
@@ -297,7 +324,7 @@ export function updateBacktestResults(results) {
     container.innerHTML = `
         <div class="bg-gray-800 rounded-lg p-4 mb-4">
             <h3 class="text-xl font-bold mb-3">Backtest Results</h3>
-            
+
             <div class="grid grid-cols-2 gap-4">
                 <div>
                     <p class="text-gray-400">Total Return</p>
@@ -305,29 +332,29 @@ export function updateBacktestResults(results) {
                         ${(results.metrics.totalReturn * 100).toFixed(2)}%
                     </p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Sharpe Ratio</p>
                     <p class="text-2xl font-bold">${results.metrics.sharpeRatio.toFixed(2)}</p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Max Drawdown</p>
                     <p class="text-2xl font-bold text-red-500">
                         ${(results.metrics.maxDrawdown * 100).toFixed(2)}%
                     </p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Win Rate</p>
                     <p class="text-2xl font-bold">${results.metrics.winRate.toFixed(1)}%</p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Total Trades</p>
                     <p class="text-2xl font-bold">${results.trades.length}</p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Profit Factor</p>
                     <p class="text-2xl font-bold">${results.metrics.profitFactor.toFixed(2)}</p>
@@ -352,30 +379,30 @@ export function updateWFOResults(wfoResults) {
     container.innerHTML = `
         <div class="bg-gray-800 rounded-lg p-4 mb-4">
             <h3 class="text-xl font-bold mb-3">Walk-Forward Optimization</h3>
-            
+
             <div class="grid grid-cols-2 gap-4 mb-4">
                 <div>
                     <p class="text-gray-400">Total Windows</p>
                     <p class="text-2xl font-bold">${wfoResults.summary.totalWindows}</p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Robust Windows</p>
                     <p class="text-2xl font-bold ${robustPercent >= 70 ? 'text-green-500' : 'text-yellow-500'}">
                         ${wfoResults.summary.robustCount} (${robustPercent.toFixed(0)}%)
                     </p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Avg IS Score</p>
                     <p class="text-2xl font-bold">${wfoResults.summary.avgInSampleScore.toFixed(2)}</p>
                 </div>
-                
+
                 <div>
                     <p class="text-gray-400">Avg OOS Score</p>
                     <p class="text-2xl font-bold">${wfoResults.summary.avgOutSampleScore.toFixed(2)}</p>
                 </div>
-                
+
                 <div class="col-span-2">
                     <p class="text-gray-400">Avg Degradation</p>
                     <p class="text-2xl font-bold ${avgDegradation <= 30 ? 'text-green-500' : 'text-red-500'}">
@@ -383,7 +410,7 @@ export function updateWFOResults(wfoResults) {
                     </p>
                 </div>
             </div>
-            
+
             <div class="mt-4">
                 <p class="text-sm text-gray-400">Most Consistent Parameters:</p>
                 <pre class="text-xs bg-gray-900 p-2 rounded mt-2 overflow-auto">
@@ -396,6 +423,8 @@ ${JSON.stringify(wfoResults.mostConsistentParameters, null, 2)}
 
 /**
  * Show loading state for backtest
+ * SECURITY FIX (HIGH): replaced innerHTML template-literal (interpolated message param)
+ * with DOM construction using textContent.
  *
  * @param {string} message - Optional custom loading message
  */
@@ -403,16 +432,26 @@ export function showBacktestLoading(message = 'Running backtest...') {
     const container = document.getElementById('backtest-results');
     if (!container) return;
 
-    container.innerHTML = `
-        <div class="bg-gray-800 rounded-lg p-8 text-center">
-            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
-            <p class="text-gray-400">${message}</p>
-        </div>
-    `;
+    container.textContent = '';
+    const wrapper = document.createElement('div');
+    wrapper.className = 'bg-gray-800 rounded-lg p-8 text-center';
+
+    const spinner = document.createElement('div');
+    spinner.className = 'animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4';
+
+    const p = document.createElement('p');
+    p.className = 'text-gray-400';
+    p.textContent = message;
+
+    wrapper.appendChild(spinner);
+    wrapper.appendChild(p);
+    container.appendChild(wrapper);
 }
 
 /**
  * Show error in backtest display
+ * SECURITY FIX (HIGH): replaced innerHTML template-literal (error.message is
+ * attacker-influenceable via upstream API response) with textContent.
  *
  * @param {string} error - Error message
  */
@@ -420,10 +459,19 @@ export function showBacktestError(error) {
     const container = document.getElementById('backtest-results');
     if (!container) return;
 
-    container.innerHTML = `
-        <div class="bg-red-900 bg-opacity-20 border border-red-500 rounded-lg p-4">
-            <p class="text-red-500 font-bold">Backtest Error</p>
-            <p class="text-red-400 text-sm mt-2">${error}</p>
-        </div>
-    `;
+    container.textContent = '';
+    const wrapper = document.createElement('div');
+    wrapper.className = 'bg-red-900 bg-opacity-20 border border-red-500 rounded-lg p-4';
+
+    const title = document.createElement('p');
+    title.className = 'text-red-500 font-bold';
+    title.textContent = 'Backtest Error';
+
+    const msg = document.createElement('p');
+    msg.className = 'text-red-400 text-sm mt-2';
+    msg.textContent = typeof error === 'string' ? error : (error && error.message ? error.message : String(error));
+
+    wrapper.appendChild(title);
+    wrapper.appendChild(msg);
+    container.appendChild(wrapper);
 }

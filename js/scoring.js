@@ -1,7 +1,7 @@
 // Bitcoin Smart HODL Buy Signal - Scoring System
 
 import { sigmoid, normalizeToScore } from './utils.js';
-import { RISK_THRESHOLDS, FEATURES, RISK_CONFIG, SCORING_CONFIG } from './config.js';
+import { RISK_THRESHOLDS, FEATURES, RISK_CONFIG, SCORING_CONFIG, FEATURE_WEIGHTS } from './config.js';
 import { createRiskManager } from './risk/riskManager.js';
 import { calculateATR, getVolatilityRegime, calculateATRArray } from './risk/atr.js';
 
@@ -10,6 +10,17 @@ let riskManager = null;
 if (FEATURES.ENABLE_DYNAMIC_RISK) {
     riskManager = createRiskManager(RISK_CONFIG);
 }
+
+// Hysteresis state for whipsaw prevention
+const signalState = {
+    currentSignal: 'hold',     // 'buy', 'sell', 'hold'
+    consecutiveCount: 0,       // consecutive evaluations in same direction
+    lastSignalTime: null,      // timestamp of last confirmed signal change
+    REQUIRED_CONFIRMATIONS: 3, // evaluations needed before signal changes
+    BUY_THRESHOLD: 65,         // score above this = potential buy
+    SELL_THRESHOLD: 35,        // score below this = potential sell
+    SIGNAL_MAX_AGE_MS: 24 * 60 * 60 * 1000  // signals expire after 24h
+};
 
 /**
  * Compute momentum score (0-25) based on short-term signals
@@ -60,17 +71,18 @@ export function computeTrendScore(indicators) {
         weights += cfg.bollingerWeight;
     }
 
-    if (indicators.rsi !== null) {
-        const rsiScore = normalizeToScore(indicators.rsi, 40, 20, true) * (cfg.rsiWeight / 100);
-        score += rsiScore;
-        weights += cfg.rsiWeight;
-    }
-
     return weights > 0 ? (score / weights) * 25 : 0;
 }
 
 /**
- * Compute sentiment score (0-25) based on market psychology
+ * Compute sentiment score (0-25) based on market psychology.
+ *
+ * Combines the existing Fear & Greed + 24h volume signal with the Reddit
+ * netScore produced offline by scripts/fetch_sentiment.mjs (loaded via
+ * js/sentiment.js). The Reddit contribution is blended with a configurable
+ * weight (cfg.redditBlendWeight, default 0.15) and falls back to neutral
+ * when sentiment.json is missing — preserving the pre-existing scoring
+ * behaviour for users who haven't generated the file.
  */
 export function computeSentimentScore(indicators) {
     const cfg = SCORING_CONFIG.sentiment;
@@ -89,7 +101,22 @@ export function computeSentimentScore(indicators) {
         weights += cfg.volumeWeight;
     }
 
-    return weights > 0 ? (score / weights) * 25 : 0;
+    const baseSubScore = weights > 0 ? (score / weights) * 25 : 0;
+
+    // Blend in Reddit netScore (-50..+50) when available. Neutral (null)
+    // skips the blend so users without sentiment.json see the original score.
+    const reddit = indicators.redditSentimentNet;
+    const blendWeight = typeof cfg.redditBlendWeight === 'number'
+        ? Math.max(0, Math.min(1, cfg.redditBlendWeight))
+        : 0;
+
+    if (typeof reddit === 'number' && Number.isFinite(reddit) && blendWeight > 0) {
+        // Map -50..+50 → 0..25 (12.5 = neutral).
+        const redditSub = ((Math.max(-50, Math.min(50, reddit)) + 50) / 100) * 25;
+        return (1 - blendWeight) * baseSubScore + blendWeight * redditSub;
+    }
+
+    return baseSubScore;
 }
 
 /**
@@ -161,28 +188,105 @@ export function computeScore(appState) {
     appState.score.sentiment = sentiment;
     appState.score.onchain = onchain;
 
-    // Ensemble: weighted combination of sub-scores
-    const rawScore = momentum + trend + sentiment + onchain;
+    // Regime-adaptive weight adjustment
+    let weights = { ...FEATURE_WEIGHTS };
+
+    if (FEATURES.ENABLE_DYNAMIC_RISK && appState.ohlcData && appState.ohlcData.length >= 15) {
+        try {
+            const atrArray = calculateATRArray(appState.ohlcData, RISK_CONFIG.atrPeriod);
+            const currentATR = calculateATR(appState.ohlcData, RISK_CONFIG.atrPeriod);
+            const volRegime = getVolatilityRegime(atrArray, currentATR);
+
+            appState.score.volatilityRegime = volRegime.regime;
+
+            if (volRegime.regime === 'HIGH_VOLATILITY' || volRegime.regime === 'EXTREME_VOLATILITY') {
+                weights.sentiment *= 1.3;
+                weights.technical *= 0.8;
+            } else if (volRegime.regime === 'LOW_VOLATILITY') {
+                weights.technical *= 1.2;
+                weights.sentiment *= 0.8;
+            }
+
+            // Renormalize weights to sum to 1.0
+            const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0);
+            for (const key of Object.keys(weights)) {
+                weights[key] /= totalWeight;
+            }
+        } catch (e) {
+            // Fall back to default weights on error
+        }
+    }
+
+    // Ensemble: weighted combination using FEATURE_WEIGHTS
+    // Each sub-score is 0-25; normalize to 0-1 then apply weights
+    const technicalNorm = ((momentum + trend) / 50);
+    const onchainNorm = (onchain / 25);
+    const sentimentNorm = (sentiment / 25);
+    // derivatives and macro default to 0 until those modules are added
+    const derivativesNorm = (appState.score.derivatives || 0) / 25;
+    const macroNorm = (appState.score.macro || 0) / 25;
+
+    const rawScore = (
+        technicalNorm * weights.technical +
+        onchainNorm * weights.onchain +
+        derivativesNorm * weights.derivatives +
+        macroNorm * weights.macro +
+        sentimentNorm * weights.sentiment
+    ) * 100;
+
     appState.score.raw = rawScore;
 
     // Risk tolerance thresholds
     const config = RISK_THRESHOLDS[appState.aggressiveness];
-    
+
     // Apply risk-adjusted scoring
     let finalScore = rawScore * config.multiplier;
-    
+
     // Threshold penalty: reduce score if below minimum threshold
     if (rawScore < config.min) {
         finalScore *= (rawScore / config.min);
     }
 
-    appState.score.final = Math.min(100, Math.round(finalScore));
-    appState.score.confidence = computeConfidence(appState.dataStatus, {
-        momentum,
-        trend,
-        sentiment,
-        onchain
-    });
+    // Check if trading is halted by risk manager (drawdown exceeded)
+    if (riskManager && riskManager.tradingHalted) {
+        appState.score.final = 0;
+        appState.score.haltReason = 'Trading halted: maximum drawdown exceeded';
+        appState.score.confidence = 0;
+    } else {
+        appState.score.final = Math.min(100, Math.round(finalScore));
+        appState.score.confidence = computeConfidence(appState.dataStatus, {
+            momentum, trend, sentiment, onchain
+        });
+        appState.score.haltReason = null;
+    }
+
+    // Whipsaw prevention: require consecutive confirmations before signal changes
+    const candidateSignal = appState.score.final >= signalState.BUY_THRESHOLD ? 'buy'
+        : appState.score.final <= signalState.SELL_THRESHOLD ? 'sell' : 'hold';
+
+    if (candidateSignal === signalState.currentSignal) {
+        signalState.consecutiveCount++;
+    } else if (candidateSignal !== 'hold') {
+        signalState.consecutiveCount++;
+        if (signalState.consecutiveCount >= signalState.REQUIRED_CONFIRMATIONS) {
+            signalState.currentSignal = candidateSignal;
+            signalState.consecutiveCount = 0;
+            signalState.lastSignalTime = Date.now();
+        }
+    } else {
+        signalState.consecutiveCount = 0;
+    }
+
+    // Expire stale signals
+    if (signalState.lastSignalTime &&
+        Date.now() - signalState.lastSignalTime > signalState.SIGNAL_MAX_AGE_MS) {
+        signalState.currentSignal = 'hold';
+        signalState.lastSignalTime = null;
+    }
+
+    appState.score.signal = signalState.currentSignal;
+    appState.score.signalAge = signalState.lastSignalTime
+        ? Date.now() - signalState.lastSignalTime : null;
 
     // Add dynamic risk parameters if enabled
     if (FEATURES.ENABLE_DYNAMIC_RISK && appState.ohlcData) {

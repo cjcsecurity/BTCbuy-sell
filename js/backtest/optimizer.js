@@ -315,14 +315,13 @@ export async function crossValidateParameters(config, historicalData, strategyFu
     const foldResults = [];
 
     for (let i = 0; i < numFolds; i++) {
-        const testStart = i * foldSize;
-        const testEnd = Math.min((i + 1) * foldSize, historicalData.length);
-        
-        // Create train and test sets
-        const trainData = [
-            ...historicalData.slice(0, testStart),
-            ...historicalData.slice(testEnd)
-        ];
+        const testStart = (i + 1) * foldSize;  // test always comes AFTER training
+        const testEnd = Math.min((i + 2) * foldSize, historicalData.length);
+
+        if (testStart >= historicalData.length || testEnd > historicalData.length) break;
+
+        // Expanding window: training = all data from start up to testStart
+        const trainData = historicalData.slice(0, testStart);
         const testData = historicalData.slice(testStart, testEnd);
 
         try {

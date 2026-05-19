@@ -35,23 +35,28 @@ export const SCORING_CONFIG = {
         rsiWeight: 8,
         mempoolWeight: 7,
         rsiCenter: 30,
-        rsiRange: 20
+        rsiRange: 10          // was 20 — steeper sigmoid for better RSI extreme differentiation
     },
     trend: {
-        smaRatioWeight: 10,
+        smaRatioWeight: 13,   // was 10 — absorbed weight from removed RSI
         smaCenter: 0.95,
         smaRange: 0.1,
-        bollingerWeight: 10,
+        bollingerWeight: 12,  // was 10 — absorbed remaining RSI weight
         bbCenter: 20,
-        bbRange: 30,
-        rsiWeight: 5
+        bbRange: 30
+        // rsiWeight removed — RSI now only in momentum to prevent double-counting
     },
     sentiment: {
         fngWeight: 20,
         fngCenter: 25,
         fngRange: 30,
         volumeWeight: 5,
-        volumeNormalizer: 30000000000
+        volumeNormalizer: 30000000000,
+        // Reddit sentiment (Camoufox-fed, see scripts/fetch_sentiment.mjs).
+        // Blend weight is applied within the sentiment sub-score: 0 disables
+        // Reddit input entirely, 1.0 replaces F&G+volume with Reddit alone.
+        // Default 0.15 keeps Reddit a minor influence on the 0-25 sentiment slot.
+        redditBlendWeight: 0.15
     },
     onchain: {
         activityWeight: 10,

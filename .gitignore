@@ -58,3 +58,7 @@ dist/
 build/
 *.min.js
 *.min.css
+.vercel
+
+# Generated sentiment data (produced by scripts/fetch_sentiment.mjs)
+js/data/sentiment.json

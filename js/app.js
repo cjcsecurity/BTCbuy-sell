@@ -10,6 +10,11 @@ import { getApiKey, saveApiKey, getSelectedModel, saveSelectedModel, fetchAvaila
 import { initSettingsPanel, loadSettings, applySettings } from './settings.js';
 import { runWalkForwardOptimization } from './backtest/wfo.js';
 import multiTimeframeAPI from './data/price/multiTimeframeAPI.js';
+import autoRefreshManager from './autoRefresh.js';
+import alertManager from './alerts.js';
+import { updateSparkline } from './sparkline.js';
+import { exportSettings, importSettings, exportScoreHistoryCSV } from './exportImport.js';
+import { loadSentiment, getRedditSentimentScore } from './sentiment.js';
 
 // Application State
 const appState = {
@@ -29,7 +34,10 @@ const appState = {
         networkActivity: null,
         volume24h: null,
         feeRate: null,
-        unconfirmedTx: null
+        unconfirmedTx: null,
+        // Reddit netScore (-50..+50) populated from js/data/sentiment.json
+        // by scripts/fetch_sentiment.mjs. Null when the file is missing.
+        redditSentimentNet: null
     },
     dataStatus: {
         coingecko: true,
@@ -149,6 +157,33 @@ function init() {
         chevron.style.transform = content.classList.contains('hidden') ? '' : 'rotate(180deg)';
     });
 
+    // Initialize auto-refresh
+    autoRefreshManager.init(
+        () => fetchData(),
+        ({ remainingMs, totalMs, paused }) => {
+            const countdownContainer = document.getElementById('auto-refresh-countdown');
+            const countdownValue = document.getElementById('countdown-value');
+            if (totalMs === 0) {
+                countdownContainer.classList.add('hidden');
+            } else {
+                countdownContainer.classList.remove('hidden');
+                countdownValue.textContent = paused ? 'paused' : Math.ceil(remainingMs / 1000) + 's';
+            }
+        }
+    );
+
+    // Restore saved auto-refresh interval
+    const savedInterval = localStorage.getItem('btc_auto_refresh_interval');
+    const refreshSelect = document.getElementById('auto-refresh-select');
+    if (savedInterval && refreshSelect) {
+        refreshSelect.value = savedInterval;
+        const ms = parseInt(savedInterval, 10);
+        if (ms > 0) autoRefreshManager.start(ms);
+    }
+
+    // Initialize alerts
+    alertManager.init();
+
     fetchData();
 }
 
@@ -217,6 +252,67 @@ async function initializeModelSelector() {
 }
 
 /**
+ * Update the alert rules and history UI sections
+ */
+function updateAlertUI() {
+    const rulesList = document.getElementById('alert-rules-list');
+    const historyList = document.getElementById('alert-history-list');
+    if (!rulesList) return;
+
+    rulesList.textContent = '';
+    if (alertManager.rules.length === 0) {
+        const p = document.createElement('p');
+        p.textContent = 'No alert rules configured.';
+        rulesList.appendChild(p);
+    } else {
+        alertManager.rules.forEach(r => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between ' +
+                (r.triggered ? 'text-yellow-400' : (r.enabled ? 'text-green-400' : 'text-gray-600'));
+
+            const label = document.createElement('span');
+            const symbol = r.direction === 'above' ? '>' : '<';
+            const statusText = r.triggered ? 'triggered' : (r.enabled ? 'active' : 'disabled');
+            label.textContent = `${r.type} ${symbol} ${r.threshold} (${statusText})`;
+
+            const actions = document.createElement('span');
+            actions.className = 'space-x-2';
+
+            const toggleBtn = document.createElement('button');
+            toggleBtn.className = 'text-xs underline';
+            toggleBtn.textContent = r.enabled ? 'Disable' : 'Enable';
+            toggleBtn.addEventListener('click', () => { alertManager.toggleRule(r.id); updateAlertUI(); });
+
+            const removeBtn = document.createElement('button');
+            removeBtn.className = 'text-xs underline text-red-400';
+            removeBtn.textContent = 'Remove';
+            removeBtn.addEventListener('click', () => { alertManager.removeRule(r.id); updateAlertUI(); });
+
+            actions.appendChild(toggleBtn);
+            actions.appendChild(removeBtn);
+            row.appendChild(label);
+            row.appendChild(actions);
+            rulesList.appendChild(row);
+        });
+    }
+
+    if (historyList) {
+        historyList.textContent = '';
+        if (alertManager.history.length === 0) {
+            const p = document.createElement('p');
+            p.textContent = 'No alerts fired yet.';
+            historyList.appendChild(p);
+        } else {
+            alertManager.history.forEach(h => {
+                const div = document.createElement('div');
+                div.textContent = `${new Date(h.timestamp).toLocaleString()}: ${h.message}`;
+                historyList.appendChild(div);
+            });
+        }
+    }
+}
+
+/**
  * Fetch all data and update UI
  */
 async function fetchData() {
@@ -226,12 +322,32 @@ async function fetchData() {
     if (aiBtn) aiBtn.disabled = true;
 
     await fetchAllData(appState);
+
+    // Load Reddit sentiment (cached for 10 min by sentiment.js). Failure is
+    // non-fatal: if sentiment.json is absent the scorer falls back to its
+    // pre-existing F&G + volume signal.
+    try {
+        await loadSentiment();
+        const redditNet = getRedditSentimentScore();
+        appState.indicators.redditSentimentNet = (typeof redditNet === 'number') ? redditNet : null;
+        if (typeof redditNet === 'number') {
+            console.log(`[sentiment] reddit netScore=${redditNet} (loaded from js/data/sentiment.json)`);
+        }
+    } catch (e) {
+        appState.indicators.redditSentimentNet = null;
+    }
+
     computeScore(appState);
 
     localStorage.setItem(STORAGE_KEYS.LOG, JSON.stringify(appState.log));
 
+    // Evaluate alert rules against new data
+    alertManager.evaluate(appState);
+    updateAlertUI();
+
     updateUI(appState);
     updateCharts(appState);
+    updateSparkline(appState.log);
 
     if (backtestBtn) backtestBtn.disabled = false;
     if (aiBtn) aiBtn.disabled = false;
@@ -276,6 +392,50 @@ function setupEventListeners() {
             refreshButton.classList.remove('opacity-50', 'cursor-not-allowed');
         }, 60000);
     });
+
+    // Auto-refresh selector
+    document.getElementById('auto-refresh-select').addEventListener('change', (e) => {
+        const ms = parseInt(e.target.value, 10);
+        if (ms > 0) {
+            autoRefreshManager.start(ms);
+        } else {
+            autoRefreshManager.stop();
+        }
+    });
+
+    // Alert rule management
+    document.getElementById('add-alert-rule').addEventListener('click', () => {
+        const type = document.getElementById('alert-type').value;
+        const direction = document.getElementById('alert-direction').value;
+        const threshold = parseFloat(document.getElementById('alert-threshold').value);
+        if (isNaN(threshold)) { alert('Enter a valid threshold number'); return; }
+        alertManager.addRule({ type, direction, threshold });
+        updateAlertUI();
+    });
+
+    // Expose toggle/remove for alert rules
+    window._alertToggle = (id) => { alertManager.toggleRule(id); updateAlertUI(); };
+    window._alertRemove = (id) => { alertManager.removeRule(id); updateAlertUI(); };
+
+    // Export/Import handlers
+    document.getElementById('btn-export-settings').addEventListener('click', () => exportSettings());
+    document.getElementById('btn-import-settings').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try {
+            await importSettings(file);
+            const userSettings = loadSettings();
+            applySettings(userSettings);
+            computeScore(appState);
+            updateUI(appState);
+            initSettingsPanel(() => { computeScore(appState); updateUI(appState); });
+            alert('Settings imported successfully!');
+        } catch (err) {
+            alert('Import failed: ' + err.message);
+        }
+        e.target.value = '';
+    });
+    document.getElementById('btn-export-history').addEventListener('click', () => exportScoreHistoryCSV(appState.log));
 
     // Reset zoom buttons
     document.getElementById('reset-price-zoom').addEventListener('click', () => {
