@@ -11,16 +11,95 @@ if (FEATURES.ENABLE_DYNAMIC_RISK) {
     riskManager = createRiskManager(RISK_CONFIG);
 }
 
-// Hysteresis state for whipsaw prevention
-const signalState = {
-    currentSignal: 'hold',     // 'buy', 'sell', 'hold'
-    consecutiveCount: 0,       // consecutive evaluations in same direction
-    lastSignalTime: null,      // timestamp of last confirmed signal change
-    REQUIRED_CONFIRMATIONS: 3, // evaluations needed before signal changes
-    BUY_THRESHOLD: 65,         // score above this = potential buy
-    SELL_THRESHOLD: 35,        // score below this = potential sell
-    SIGNAL_MAX_AGE_MS: 24 * 60 * 60 * 1000  // signals expire after 24h
+/**
+ * The risk manager copies its config at construction, so settings-panel
+ * changes to RISK_CONFIG never reached it. Re-sync before each use.
+ */
+function syncRiskManagerConfig() {
+    if (!riskManager) return;
+    for (const key of Object.keys(riskManager.config)) {
+        if (RISK_CONFIG[key] !== undefined) {
+            riskManager.config[key] = RISK_CONFIG[key];
+        }
+    }
+}
+
+export const SIGNAL_RULES = {
+    REQUIRED_CONFIRMATIONS: 3, // consecutive fresh readings needed before the signal flips
+    BUY_THRESHOLD: 65,         // score at/above this = buy candidate
+    SELL_THRESHOLD: 35,        // score at/below this = sell candidate
+    SIGNAL_MAX_AGE_MS: 24 * 60 * 60 * 1000  // a signal not re-confirmed for 24h decays to hold
 };
+
+/**
+ * One symmetric verdict scale shared by the gauge, chart markers and history.
+ * Its outer bands match the confirmation thresholds above, so the label and
+ * the confirmed signal can never disagree about what counts as Buy or Sell.
+ * Exported for tests.
+ */
+export function verdictFor(score) {
+    if (!Number.isFinite(score)) return { label: 'No signal', tone: 'none' };
+    const { BUY_THRESHOLD: buy, SELL_THRESHOLD: sell } = SIGNAL_RULES;
+    const mid = (buy + sell) / 2;
+    const lean = (buy - sell) / 6;
+    if (score >= buy) return { label: 'Buy', tone: 'buy' };
+    if (score <= sell) return { label: 'Sell', tone: 'sell' };
+    if (score >= mid + lean) return { label: 'Lean Buy', tone: 'lean-buy' };
+    if (score <= mid - lean) return { label: 'Lean Sell', tone: 'lean-sell' };
+    return { label: 'Hold', tone: 'hold' };
+}
+
+// Hysteresis state for whipsaw prevention
+let signalState = {
+    currentSignal: 'hold',     // 'buy', 'sell', 'hold'
+    pendingSignal: null,       // candidate waiting for confirmations
+    pendingCount: 0,           // consecutive readings of pendingSignal
+    lastSignalTime: null,      // when currentSignal last changed
+    lastConfirmedTime: null    // when a reading last agreed with currentSignal
+};
+
+/**
+ * Pure hysteresis step. A new buy/sell signal needs REQUIRED_CONFIRMATIONS
+ * consecutive readings of the same candidate; anything else resets the count.
+ * (The old version kept counting while the signal was unchanged, so a single
+ * reading could flip it after a few quiet refreshes.)
+ */
+export function nextSignalState(state, score, now = Date.now()) {
+    const s = { ...state };
+    const candidate = score >= SIGNAL_RULES.BUY_THRESHOLD ? 'buy'
+        : score <= SIGNAL_RULES.SELL_THRESHOLD ? 'sell' : 'hold';
+
+    if (candidate === s.currentSignal) {
+        s.pendingSignal = null;
+        s.pendingCount = 0;
+        s.lastConfirmedTime = now;
+    } else if (candidate === 'hold') {
+        s.pendingSignal = null;
+        s.pendingCount = 0;
+    } else if (candidate === s.pendingSignal) {
+        s.pendingCount++;
+    } else {
+        s.pendingSignal = candidate;
+        s.pendingCount = 1;
+    }
+
+    if (s.pendingSignal && s.pendingCount >= SIGNAL_RULES.REQUIRED_CONFIRMATIONS) {
+        s.currentSignal = s.pendingSignal;
+        s.pendingSignal = null;
+        s.pendingCount = 0;
+        s.lastSignalTime = now;
+        s.lastConfirmedTime = now;
+    }
+
+    // Decay a signal that has not been re-confirmed recently
+    if (s.currentSignal !== 'hold' && s.lastConfirmedTime &&
+        now - s.lastConfirmedTime > SIGNAL_RULES.SIGNAL_MAX_AGE_MS) {
+        s.currentSignal = 'hold';
+        s.lastSignalTime = now;
+    }
+
+    return s;
+}
 
 /**
  * Compute momentum score (0-25) based on short-term signals
@@ -47,7 +126,7 @@ export function computeMomentumScore(indicators) {
         weights += cfg.mempoolWeight;
     }
 
-    return weights > 0 ? (score / weights) * 25 : 0;
+    return weights > 0 ? (score / weights) * 25 : null;
 }
 
 /**
@@ -71,7 +150,7 @@ export function computeTrendScore(indicators) {
         weights += cfg.bollingerWeight;
     }
 
-    return weights > 0 ? (score / weights) * 25 : 0;
+    return weights > 0 ? (score / weights) * 25 : null;
 }
 
 /**
@@ -101,7 +180,9 @@ export function computeSentimentScore(indicators) {
         weights += cfg.volumeWeight;
     }
 
-    const baseSubScore = weights > 0 ? (score / weights) * 25 : 0;
+    // null = no input arrived; the ensemble leaves the factor out instead of
+    // treating a dead source as maximally bearish.
+    const baseSubScore = weights > 0 ? (score / weights) * 25 : null;
 
     // Blend in Reddit netScore (-50..+50) when available. Neutral (null)
     // skips the blend so users without sentiment.json see the original score.
@@ -113,6 +194,7 @@ export function computeSentimentScore(indicators) {
     if (typeof reddit === 'number' && Number.isFinite(reddit) && blendWeight > 0) {
         // Map -50..+50 → 0..25 (12.5 = neutral).
         const redditSub = ((Math.max(-50, Math.min(50, reddit)) + 50) / 100) * 25;
+        if (baseSubScore === null) return redditSub;
         return (1 - blendWeight) * baseSubScore + blendWeight * redditSub;
     }
 
@@ -145,7 +227,7 @@ export function computeOnChainScore(indicators) {
         weights += cfg.feeWeight;
     }
 
-    return weights > 0 ? (score / weights) * 25 : 0;
+    return weights > 0 ? (score / weights) * 25 : null;
 }
 
 /**
@@ -157,7 +239,7 @@ export function computeConfidence(dataStatus, subScores) {
     const availabilityScore = (sourcesAvailable / totalSources) * 60;
 
     // Agreement score: check if sub-scores align (within 40% variance = good agreement)
-    const scores = Object.values(subScores).filter(s => s > 0);
+    const scores = Object.values(subScores).filter(Number.isFinite);
 
     if (scores.length > 0) {
         const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
@@ -172,9 +254,46 @@ export function computeConfidence(dataStatus, subScores) {
 }
 
 /**
- * Main scoring computation with ensemble method
+ * Weighted average (0-100) of the factor groups that actually have data.
+ * Each sub-score is 0-25. Derivatives and macro have no data source yet;
+ * their 35% weight used to multiply a permanent 0, which capped the score at
+ * 65 and made Strong Buy and the 65-point buy threshold unreachable. A group
+ * whose sources all failed (null) is left out the same way.
  */
-export function computeScore(appState) {
+export function ensembleScore(subScores, weights) {
+    const ok = Number.isFinite;
+    const technicalParts = [subScores.momentum, subScores.trend].filter(ok);
+    const groups = {
+        technical: technicalParts.length
+            ? technicalParts.reduce((a, b) => a + b, 0) / (technicalParts.length * 25) : null,
+        onchain: ok(subScores.onchain) ? subScores.onchain / 25 : null,
+        sentiment: ok(subScores.sentiment) ? subScores.sentiment / 25 : null,
+        derivatives: ok(subScores.derivatives) ? subScores.derivatives / 25 : null,
+        macro: ok(subScores.macro) ? subScores.macro / 25 : null
+    };
+
+    let weighted = 0;
+    let weightSum = 0;
+    for (const [key, value] of Object.entries(groups)) {
+        const w = weights[key];
+        if (value === null || !(w > 0)) continue;
+        weighted += value * w;
+        weightSum += w;
+    }
+    return weightSum > 0 ? (weighted / weightSum) * 100 : 0;
+}
+
+/**
+ * Main scoring computation with ensemble method.
+ *
+ * @param {Object} appState
+ * @param {Object} [options]
+ * @param {boolean} [options.record=false] - true only for a fresh data fetch:
+ *   advances the whipsaw filter and appends to the history log. Re-scoring
+ *   after a risk-mode or settings change must not count as a new reading
+ *   (it used to flood the log and could flip the signal by clicking).
+ */
+export function computeScore(appState, { record = false } = {}) {
     if (appState.loading || appState.error) return;
 
     // Compute sub-scores
@@ -217,22 +336,11 @@ export function computeScore(appState) {
         }
     }
 
-    // Ensemble: weighted combination using FEATURE_WEIGHTS
-    // Each sub-score is 0-25; normalize to 0-1 then apply weights
-    const technicalNorm = ((momentum + trend) / 50);
-    const onchainNorm = (onchain / 25);
-    const sentimentNorm = (sentiment / 25);
-    // derivatives and macro default to 0 until those modules are added
-    const derivativesNorm = (appState.score.derivatives || 0) / 25;
-    const macroNorm = (appState.score.macro || 0) / 25;
-
-    const rawScore = (
-        technicalNorm * weights.technical +
-        onchainNorm * weights.onchain +
-        derivativesNorm * weights.derivatives +
-        macroNorm * weights.macro +
-        sentimentNorm * weights.sentiment
-    ) * 100;
+    const rawScore = ensembleScore({
+        momentum, trend, sentiment, onchain,
+        derivatives: appState.score.derivatives,
+        macro: appState.score.macro
+    }, weights);
 
     appState.score.raw = rawScore;
 
@@ -260,31 +368,14 @@ export function computeScore(appState) {
         appState.score.haltReason = null;
     }
 
-    // Whipsaw prevention: require consecutive confirmations before signal changes
-    const candidateSignal = appState.score.final >= signalState.BUY_THRESHOLD ? 'buy'
-        : appState.score.final <= signalState.SELL_THRESHOLD ? 'sell' : 'hold';
-
-    if (candidateSignal === signalState.currentSignal) {
-        signalState.consecutiveCount++;
-    } else if (candidateSignal !== 'hold') {
-        signalState.consecutiveCount++;
-        if (signalState.consecutiveCount >= signalState.REQUIRED_CONFIRMATIONS) {
-            signalState.currentSignal = candidateSignal;
-            signalState.consecutiveCount = 0;
-            signalState.lastSignalTime = Date.now();
-        }
-    } else {
-        signalState.consecutiveCount = 0;
-    }
-
-    // Expire stale signals
-    if (signalState.lastSignalTime &&
-        Date.now() - signalState.lastSignalTime > signalState.SIGNAL_MAX_AGE_MS) {
-        signalState.currentSignal = 'hold';
-        signalState.lastSignalTime = null;
+    // Whipsaw prevention: only fresh readings count as confirmations
+    if (record) {
+        signalState = nextSignalState(signalState, appState.score.final);
     }
 
     appState.score.signal = signalState.currentSignal;
+    appState.score.pendingSignal = signalState.pendingSignal;
+    appState.score.pendingCount = signalState.pendingCount;
     appState.score.signalAge = signalState.lastSignalTime
         ? Date.now() - signalState.lastSignalTime : null;
 
@@ -293,16 +384,19 @@ export function computeScore(appState) {
         appState.score.riskParams = calculateDynamicRiskParams(appState);
     }
 
+    if (!record) return;
+
     // Log the calculation
     appState.log.unshift({
         timestamp: new Date().toISOString(),
         score: appState.score.final,
         aggressiveness: appState.aggressiveness,
-        confidence: appState.score.confidence
+        confidence: appState.score.confidence,
+        price: appState.indicators.btcPrice
     });
-    
+
     if (appState.log.length > 10) {
-        appState.log.pop();
+        appState.log.length = 10;
     }
 }
 
@@ -324,10 +418,11 @@ export function calculateDynamicRiskParams(appState) {
     }
 
     try {
+        syncRiskManagerConfig();
         const currentPrice = appState.indicators.btcPrice;
         const atr = calculateATR(appState.ohlcData, RISK_CONFIG.atrPeriod);
-        
-        if (!atr) {
+
+        if (!atr || !currentPrice) {
             return {
                 atr: null,
                 stopLoss: null,

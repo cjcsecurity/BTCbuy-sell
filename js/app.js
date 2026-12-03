@@ -1,25 +1,29 @@
 // Bitcoin Smart HODL Buy Signal - Main Application
 
-import { RISK_DESCRIPTIONS, STORAGE_KEYS } from './config.js';
-import { debug } from './utils.js';
+import { RISK_DESCRIPTIONS, RISK_THRESHOLDS, STORAGE_KEYS, DEFAULT_AI_MODEL } from './config.js';
+import { debug, readJSON } from './utils.js';
 import { fetchAllData } from './api.js';
 import { computeScore } from './scoring.js';
 import { updateCharts } from './charts.js';
-import { updateUI, updateRiskDescription, updateWFOResults, showBacktestLoading, showBacktestError } from './ui.js';
-import { getApiKey, saveApiKey, getSelectedModel, saveSelectedModel, fetchAvailableModels, getAIAnalysis, displayAIAnalysis, showAILoading, hideAILoading, showAIError, hideAIError } from './ai.js';
+import { updateUI, updateRiskDescription, updateWFOResults, showBacktestLoading, showBacktestError, clearBacktestStatus } from './ui.js';
+import { getApiKey, saveApiKey, clearApiKey, validateApiKey, getSelectedModel, saveSelectedModel, fetchAvailableModels, getAIAnalysis, displayAIAnalysis, showAILoading, hideAILoading, showAIError, hideAIError } from './ai.js';
 import { initSettingsPanel, loadSettings, applySettings } from './settings.js';
-import { runWalkForwardOptimization } from './backtest/wfo.js';
-import multiTimeframeAPI from './data/price/multiTimeframeAPI.js';
 import autoRefreshManager from './autoRefresh.js';
-import alertManager from './alerts.js';
+import alertManager, { describeRule } from './alerts.js';
 import { updateSparkline } from './sparkline.js';
 import { exportSettings, importSettings, exportScoreHistoryCSV } from './exportImport.js';
 import { loadSentiment, getRedditSentimentScore } from './sentiment.js';
+
+// Manual refresh cooldown, to stay inside CoinGecko's free-tier rate limit
+const REFRESH_COOLDOWN_MS = 30000;
+// Daily bars requested for the walk-forward backtest
+const BACKTEST_HISTORY_DAYS = 730;
 
 // Application State
 const appState = {
     loading: true,
     error: null,
+    lastUpdated: null,
     indicators: {
         btcPrice: null,
         sma50: null,
@@ -66,184 +70,193 @@ const appState = {
     }
 };
 
+const $ = id => document.getElementById(id);
+
+/**
+ * Re-score with the current data (risk mode or settings changed). Does not
+ * add a history entry or count toward signal confirmation.
+ */
+function rescore() {
+    computeScore(appState);
+    updateUI(appState);
+}
+
 /**
  * Initialize application
  */
 function init() {
     // Migrate from old storage key names (one-time)
-    const oldKey = localStorage.getItem('openrouterApiKey');
-    if (oldKey) {
-        saveApiKey(oldKey);
-        localStorage.removeItem('openrouterApiKey');
-    }
-    const oldModel = localStorage.getItem('openrouterAiModel');
-    if (oldModel) {
-        localStorage.setItem(STORAGE_KEYS.AI_MODEL, oldModel);
-        localStorage.removeItem('openrouterAiModel');
-    }
+    try {
+        const oldKey = localStorage.getItem('openrouterApiKey');
+        if (oldKey) {
+            saveApiKey(oldKey);
+            localStorage.removeItem('openrouterApiKey');
+        }
+        const oldModel = localStorage.getItem('openrouterAiModel');
+        if (oldModel) {
+            localStorage.setItem(STORAGE_KEYS.AI_MODEL, oldModel);
+            localStorage.removeItem('openrouterAiModel');
+        }
+    } catch { /* storage unavailable */ }
 
-    // Load saved log
-    const savedLog = localStorage.getItem(STORAGE_KEYS.LOG);
-    if (savedLog) {
-        appState.log = JSON.parse(savedLog);
-    }
+    // Load saved log (a corrupt entry used to throw and kill the whole app)
+    const savedLog = readJSON(STORAGE_KEYS.LOG, []);
+    appState.log = Array.isArray(savedLog) ? savedLog.slice(0, 10) : [];
 
-    // Initialize AI model selector
     initializeModelSelector();
-
-    // Check if API key exists and show saved status
-    const apiKey = getApiKey();
-    if (apiKey) {
-        const apiKeyInput = document.getElementById('openrouter-api-key');
-        const saveButton = document.getElementById('save-api-key');
-        const savedStatus = document.getElementById('key-saved-status');
-        
-        apiKeyInput.value = '••••••••••••••••'; // Mask the key
-        apiKeyInput.disabled = true;
-        saveButton.textContent = 'Change Key';
-        saveButton.classList.remove('bg-gray-600', 'hover:bg-gray-500');
-        saveButton.classList.add('bg-green-600', 'hover:bg-green-700');
-        savedStatus.classList.remove('hidden');
-        
-        // Add click handler to toggle between Change Key and Save
-        saveButton.addEventListener('click', () => {
-            if (saveButton.textContent === 'Change Key') {
-                apiKeyInput.value = '';
-                apiKeyInput.disabled = false;
-                apiKeyInput.type = 'password';
-                apiKeyInput.placeholder = 'Paste new key here...';
-                apiKeyInput.focus();
-                saveButton.textContent = 'Save';
-                saveButton.classList.remove('bg-green-600', 'hover:bg-green-700');
-                saveButton.classList.add('bg-gray-600', 'hover:bg-gray-500');
-                savedStatus.classList.add('hidden');
-            } else {
-                const newApiKey = apiKeyInput.value.trim();
-
-                if (!newApiKey) {
-                    alert('Please enter an API key');
-                    return;
-                }
-
-                if (!newApiKey.startsWith('sk-or-')) {
-                    alert('Invalid API key format. OpenRouter keys start with "sk-or-"');
-                    return;
-                }
-
-                saveApiKey(newApiKey);
-                alert('API key saved successfully! Refreshing page...');
-                location.reload();
-            }
-        });
-    }
-
+    initApiKeySection();
+    initTooltips();
     setupEventListeners();
+    restoreRiskMode();
 
     // Apply persisted user settings
-    const userSettings = loadSettings();
-    applySettings(userSettings);
-
-    // Initialize settings panel
-    initSettingsPanel(() => {
-        computeScore(appState);
-        updateUI(appState);
-    });
+    applySettings(loadSettings());
+    initSettingsPanel(rescore);
 
     // Toggle settings visibility
-    document.getElementById('toggle-settings').addEventListener('click', () => {
-        const content = document.getElementById('settings-panel-content');
-        const chevron = document.getElementById('settings-chevron');
-        content.classList.toggle('hidden');
-        chevron.style.transform = content.classList.contains('hidden') ? '' : 'rotate(180deg)';
+    $('toggle-settings').addEventListener('click', () => {
+        const content = $('settings-panel-content');
+        const chevron = $('settings-chevron');
+        const nowHidden = content.classList.toggle('hidden');
+        chevron.style.transform = nowHidden ? '' : 'rotate(180deg)';
+        $('toggle-settings').setAttribute('aria-expanded', String(!nowHidden));
     });
 
     // Initialize auto-refresh
     autoRefreshManager.init(
         () => fetchData(),
         ({ remainingMs, totalMs, paused }) => {
-            const countdownContainer = document.getElementById('auto-refresh-countdown');
-            const countdownValue = document.getElementById('countdown-value');
+            const countdownContainer = $('auto-refresh-countdown');
+            const countdownValue = $('countdown-value');
             if (totalMs === 0) {
                 countdownContainer.classList.add('hidden');
             } else {
                 countdownContainer.classList.remove('hidden');
-                countdownValue.textContent = paused ? 'paused' : Math.ceil(remainingMs / 1000) + 's';
+                countdownValue.textContent = paused ? 'paused' : Math.max(0, Math.ceil(remainingMs / 1000)) + 's';
             }
         }
     );
-
-    // Restore saved auto-refresh interval
-    const savedInterval = localStorage.getItem('btc_auto_refresh_interval');
-    const refreshSelect = document.getElementById('auto-refresh-select');
-    if (savedInterval && refreshSelect) {
-        refreshSelect.value = savedInterval;
-        const ms = parseInt(savedInterval, 10);
-        if (ms > 0) autoRefreshManager.start(ms);
-    }
+    restoreAutoRefresh();
 
     // Initialize alerts
     alertManager.init();
+    updateAlertUI();
 
     fetchData();
+}
+
+/**
+ * The ⓘ tooltips only opened on mouse hover. Make each icon focusable,
+ * show its tooltip on keyboard focus (Escape hides it), and expose the
+ * text to screen readers via aria-describedby.
+ */
+function initTooltips() {
+    document.querySelectorAll('.tooltip-wrapper').forEach((wrapper, i) => {
+        const icon = wrapper.querySelector('.info-icon');
+        const tip = wrapper.querySelector('.info-tooltip');
+        if (!icon || !tip) return;
+
+        tip.id ||= `info-tip-${i}`;
+        tip.setAttribute('role', 'tooltip');
+        icon.tabIndex = 0;
+        icon.setAttribute('aria-label', 'More info');
+        icon.setAttribute('aria-describedby', tip.id);
+
+        icon.addEventListener('focus', () => tip.classList.add('tooltip-visible'));
+        icon.addEventListener('blur', () => tip.classList.remove('tooltip-visible'));
+        icon.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') tip.classList.remove('tooltip-visible');
+        });
+    });
+}
+
+/**
+ * Apply a risk mode to state and the toggle buttons. The mode scales the
+ * score, so the gauge also names it (see updateScoreMeta in ui.js).
+ */
+function setRiskMode(mode) {
+    if (!RISK_THRESHOLDS[mode]) return;
+    appState.aggressiveness = mode;
+    $('aggressiveness-selector').querySelectorAll('button[data-mode]').forEach(btn => {
+        const active = btn.getAttribute('data-mode') === mode;
+        btn.classList.toggle('bg-blue-600', active);
+        btn.classList.toggle('bg-gray-700', !active);
+        btn.setAttribute('aria-pressed', String(active));
+    });
+    updateRiskDescription(RISK_DESCRIPTIONS[mode]);
+}
+
+/**
+ * Risk mode used to reset to Balanced on every visit.
+ */
+function restoreRiskMode() {
+    let saved = null;
+    try { saved = localStorage.getItem(STORAGE_KEYS.RISK_MODE); } catch { /* storage unavailable */ }
+    setRiskMode(RISK_THRESHOLDS[saved] ? saved : appState.aggressiveness);
+}
+
+/**
+ * Restore the saved auto-refresh interval into the selector and manager.
+ */
+function restoreAutoRefresh() {
+    const refreshSelect = $('auto-refresh-select');
+    const saved = parseInt(localStorage.getItem(STORAGE_KEYS.AUTO_REFRESH), 10);
+    if (!refreshSelect || !Number.isFinite(saved)) return;
+
+    const valid = [...refreshSelect.options].some(o => Number(o.value) === saved);
+    refreshSelect.value = valid ? String(saved) : '0';
+    if (valid && saved > 0) {
+        autoRefreshManager.start(saved);
+    } else {
+        autoRefreshManager.stop();
+    }
 }
 
 /**
  * Initialize AI model selector
  */
 async function initializeModelSelector() {
-    const selector = document.getElementById('ai-model-selector');
-    const selectedModel = getSelectedModel();
-    
+    const selector = $('ai-model-selector');
+    let selectedModel = getSelectedModel();
+
     // Show loading state
     selector.innerHTML = '<option>Loading models...</option>';
     selector.disabled = true;
-    
+
     try {
-        // Fetch models from OpenRouter API
         const models = await fetchAvailableModels();
-        
-        // Clear loading state
+
         selector.innerHTML = '';
         selector.disabled = false;
-        
+
+        // A saved model that OpenRouter retired would stay selected in
+        // storage while the dropdown showed a different one, so every AI
+        // request failed. Fall back to the default (or first) model.
+        if (!models.some(m => m.id === selectedModel)) {
+            selectedModel = models.some(m => m.id === DEFAULT_AI_MODEL) ? DEFAULT_AI_MODEL : models[0]?.id;
+            if (selectedModel) saveSelectedModel(selectedModel);
+        }
+
         // Group models by provider
         const groupedModels = {};
         models.forEach(model => {
-            if (!groupedModels[model.provider]) {
-                groupedModels[model.provider] = [];
-            }
-            groupedModels[model.provider].push(model);
+            (groupedModels[model.provider] ||= []).push(model);
         });
-        
-        // Populate selector with optgroups
+
         Object.keys(groupedModels).sort().forEach(provider => {
             const optgroup = document.createElement('optgroup');
             optgroup.label = provider;
-            
+
             groupedModels[provider].forEach(model => {
                 const option = document.createElement('option');
                 option.value = model.id;
-                
-                // Build display name with optional indicators
-                let displayName = model.name;
-                if (model.recommended) displayName += ' ⭐';
-                
-                option.textContent = displayName;
-                
-                if (model.id === selectedModel) {
-                    option.selected = true;
-                }
+                option.textContent = model.recommended ? `${model.name} (recommended)` : model.name;
+                option.selected = model.id === selectedModel;
                 optgroup.appendChild(option);
             });
-            
+
             selector.appendChild(optgroup);
         });
-        
-        // Save selection on change
-        selector.addEventListener('change', (e) => {
-            saveSelectedModel(e.target.value);
-        });
-        
     } catch (error) {
         console.error('Error initializing model selector:', error);
         selector.innerHTML = '<option>Error loading models</option>';
@@ -252,11 +265,75 @@ async function initializeModelSelector() {
 }
 
 /**
+ * API key input: one handler for save / change / remove. (Previously two
+ * code paths depending on page-load state, each ending in alert() and a full
+ * page reload.)
+ */
+function initApiKeySection() {
+    const input = $('openrouter-api-key');
+    const saveButton = $('save-api-key');
+    const removeButton = $('remove-api-key');
+    const savedStatus = $('key-saved-status');
+    const message = $('api-key-message');
+    let editing = false;
+
+    const setMessage = (text, isError = false) => {
+        message.textContent = text;
+        message.className = `text-xs mt-1 ${isError ? 'text-red-400' : 'text-green-400'}`;
+    };
+
+    const render = () => {
+        const hasKey = Boolean(getApiKey());
+        const locked = hasKey && !editing;
+        input.disabled = locked;
+        input.value = locked ? '' : input.value;
+        input.placeholder = locked ? 'Key saved (hidden)' : 'sk-or-v1-...';
+        saveButton.textContent = locked ? 'Change Key' : 'Save';
+        savedStatus.classList.toggle('hidden', !hasKey);
+        removeButton.classList.toggle('hidden', !hasKey);
+    };
+
+    saveButton.addEventListener('click', () => {
+        if (getApiKey() && !editing) {
+            editing = true;
+            render();
+            input.focus();
+            return;
+        }
+        const key = input.value.trim();
+        const error = validateApiKey(key);
+        if (error) {
+            setMessage(error, true);
+            return;
+        }
+        saveApiKey(key);
+        editing = false;
+        input.value = '';
+        render();
+        setMessage('API key saved in this browser.');
+    });
+
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') saveButton.click();
+    });
+
+    removeButton.addEventListener('click', () => {
+        clearApiKey();
+        editing = false;
+        input.value = '';
+        render();
+        setMessage('API key removed from this browser.');
+    });
+
+    render();
+}
+
+/**
  * Update the alert rules and history UI sections
  */
 function updateAlertUI() {
-    const rulesList = document.getElementById('alert-rules-list');
-    const historyList = document.getElementById('alert-history-list');
+    const rulesList = $('alert-rules-list');
+    const historyList = $('alert-history-list');
     if (!rulesList) return;
 
     rulesList.textContent = '';
@@ -268,24 +345,26 @@ function updateAlertUI() {
         alertManager.rules.forEach(r => {
             const row = document.createElement('div');
             row.className = 'flex items-center justify-between ' +
-                (r.triggered ? 'text-yellow-400' : (r.enabled ? 'text-green-400' : 'text-gray-600'));
+                (r.triggered ? 'text-yellow-400' : (r.enabled ? 'text-green-400' : 'text-gray-400'));
 
             const label = document.createElement('span');
-            const symbol = r.direction === 'above' ? '>' : '<';
             const statusText = r.triggered ? 'triggered' : (r.enabled ? 'active' : 'disabled');
-            label.textContent = `${r.type} ${symbol} ${r.threshold} (${statusText})`;
+            label.textContent = `${describeRule(r)} (${statusText})`;
 
             const actions = document.createElement('span');
             actions.className = 'space-x-2';
 
             const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
             toggleBtn.className = 'text-xs underline';
             toggleBtn.textContent = r.enabled ? 'Disable' : 'Enable';
             toggleBtn.addEventListener('click', () => { alertManager.toggleRule(r.id); updateAlertUI(); });
 
             const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
             removeBtn.className = 'text-xs underline text-red-400';
             removeBtn.textContent = 'Remove';
+            removeBtn.setAttribute('aria-label', `Remove alert ${describeRule(r)}`);
             removeBtn.addEventListener('click', () => { alertManager.removeRule(r.id); updateAlertUI(); });
 
             actions.appendChild(toggleBtn);
@@ -312,45 +391,170 @@ function updateAlertUI() {
     }
 }
 
+let inFlightFetch = null;
+
 /**
- * Fetch all data and update UI
+ * Fetch all data and update UI. Concurrent callers (manual refresh and the
+ * auto-refresh timer) share one in-flight request instead of racing.
  */
-async function fetchData() {
-    const backtestBtn = document.getElementById('run-backtest');
-    const aiBtn = document.getElementById('get-ai-analysis');
+function fetchData() {
+    if (!inFlightFetch) {
+        inFlightFetch = doFetchData().finally(() => { inFlightFetch = null; });
+    }
+    return inFlightFetch;
+}
+
+async function doFetchData() {
+    const backtestBtn = $('run-backtest');
+    const aiBtn = $('get-ai-analysis');
     if (backtestBtn) backtestBtn.disabled = true;
     if (aiBtn) aiBtn.disabled = true;
 
-    await fetchAllData(appState);
-
-    // Load Reddit sentiment (cached for 10 min by sentiment.js). Failure is
-    // non-fatal: if sentiment.json is absent the scorer falls back to its
-    // pre-existing F&G + volume signal.
     try {
-        await loadSentiment();
-        const redditNet = getRedditSentimentScore();
-        appState.indicators.redditSentimentNet = (typeof redditNet === 'number') ? redditNet : null;
-        if (typeof redditNet === 'number') {
-            console.log(`[sentiment] reddit netScore=${redditNet} (loaded from js/data/sentiment.json)`);
+        await fetchAllData(appState);
+
+        // Load Reddit sentiment (cached for 10 min by sentiment.js). Failure is
+        // non-fatal: if sentiment.json is absent the scorer falls back to its
+        // pre-existing F&G + volume signal.
+        try {
+            await loadSentiment();
+            const redditNet = getRedditSentimentScore();
+            appState.indicators.redditSentimentNet = (typeof redditNet === 'number') ? redditNet : null;
+            if (typeof redditNet === 'number') {
+                debug(`[sentiment] reddit netScore=${redditNet} (loaded from js/data/sentiment.json)`);
+            }
+        } catch {
+            appState.indicators.redditSentimentNet = null;
         }
-    } catch (e) {
-        appState.indicators.redditSentimentNet = null;
+
+        computeScore(appState, { record: true });
+
+        try {
+            localStorage.setItem(STORAGE_KEYS.LOG, JSON.stringify(appState.log));
+        } catch { /* storage full or unavailable */ }
+
+        // Evaluate alert rules against new data
+        alertManager.evaluate(appState);
+        updateAlertUI();
+
+        updateUI(appState);
+        updateCharts(appState);
+        updateSparkline(appState.log);
+    } catch (error) {
+        console.error('Dashboard update failed:', error);
+    } finally {
+        appState.loading = false;
+        if (backtestBtn) backtestBtn.disabled = false;
+        if (aiBtn) aiBtn.disabled = false;
     }
+}
 
-    computeScore(appState);
+/**
+ * Read a numeric input, falling back to a default and clamping to a range.
+ */
+function readIntInput(id, fallback, min, max) {
+    const value = parseInt($(id)?.value, 10);
+    const n = Number.isFinite(value) ? value : fallback;
+    return Math.min(max, Math.max(min, n));
+}
 
-    localStorage.setItem(STORAGE_KEYS.LOG, JSON.stringify(appState.log));
+/**
+ * Run the walk-forward backtest. The backtest stack (and the Dexie/IndexedDB
+ * cache it pulls from a CDN) is loaded on demand, so a CDN hiccup can no
+ * longer stop the main dashboard from loading.
+ */
+async function runBacktest() {
+    const button = $('run-backtest');
+    const wfoContainer = $('wfo-results');
+    button.disabled = true;
+    wfoContainer?.classList.add('hidden');
 
-    // Evaluate alert rules against new data
-    alertManager.evaluate(appState);
-    updateAlertUI();
+    try {
+        const inSampleDays = readIntInput('in-sample-days', 180, 30, 600);
+        const outSampleDays = readIntInput('out-sample-days', 60, 10, 365);
+        const initialCapital = Math.max(100, parseFloat($('initial-capital').value) || 10000);
+        const minRequiredDays = inSampleDays + outSampleDays;
 
-    updateUI(appState);
-    updateCharts(appState);
-    updateSparkline(appState.log);
+        showBacktestLoading('Fetching daily price history...');
 
-    if (backtestBtn) backtestBtn.disabled = false;
-    if (aiBtn) aiBtn.disabled = false;
+        const [{ default: multiTimeframeAPI }, { runWalkForwardOptimization }, strategy] = await Promise.all([
+            import('./data/price/multiTimeframeAPI.js'),
+            import('./backtest/wfo.js'),
+            import('./backtest/strategy.js')
+        ]);
+
+        let priceData;
+        try {
+            priceData = await multiTimeframeAPI.fetchTimeframe('BTC', '1d', { limit: BACKTEST_HISTORY_DAYS });
+        } catch (fetchError) {
+            console.error('Failed to fetch historical data:', fetchError);
+            showBacktestError(`Failed to fetch historical data: ${fetchError.message}. Check your connection and try again.`);
+            return;
+        }
+
+        const candles = priceData?.data ?? [];
+        const source = priceData?.metadata?.source || 'unknown source';
+        if (candles.length < minRequiredDays) {
+            showBacktestError(
+                `Not enough history for this window: received ${candles.length} days from ${source}, ` +
+                `need at least ${minRequiredDays} (${inSampleDays} in-sample + ${outSampleDays} out-of-sample).`
+            );
+            return;
+        }
+
+        debug(`Fetched ${candles.length} daily candles from ${source}`);
+
+        const bars = strategy.prepareStrategyBars(candles);
+
+        showBacktestLoading('Running walk-forward optimization...');
+        // Let the spinner paint before the CPU-bound optimisation starts
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        const wfoResults = await runWalkForwardOptimization(
+            {
+                inSampleDays,
+                outSampleDays,
+                stepDays: outSampleDays, // non-overlapping out-of-sample windows
+                optimizationMethod: 'grid',
+                parameterGrid: {
+                    rsiThreshold: [30, 35, 40],
+                    bollingerPosition: [20, 25, 30]
+                },
+                optimizationMetric: 'sharpeRatio',
+                backtestConfig: {
+                    initialCapital,
+                    commission: 0.001,
+                    slippage: 0.0005,
+                    warmupBars: 0 // indicators were precomputed on the full history
+                }
+            },
+            bars,
+            strategy.meanReversionStrategy
+        );
+
+        if (wfoResults.summary.successfulWindows === 0) {
+            showBacktestError('No walk-forward window completed. Try shorter in-sample/out-of-sample periods.');
+            return;
+        }
+
+        const oosStart = inSampleDays;
+        const oosEnd = Math.min(bars.length - 1, inSampleDays + wfoResults.summary.totalWindows * outSampleDays - 1);
+        const first = new Date(bars[0].date).toLocaleDateString();
+        const last = new Date(bars[bars.length - 1].date).toLocaleDateString();
+
+        clearBacktestStatus();
+        updateWFOResults(wfoResults, {
+            buyAndHoldReturn: strategy.buyAndHoldReturn(bars, oosStart, oosEnd),
+            note: `${bars.length} daily bars from ${source} (${first} – ${last}). Tests a long-only RSI + Bollinger mean-reversion strategy, not the composite score above; ` +
+                `0.1% commission, 0.05% slippage. Past performance does not predict future results.`
+        });
+        wfoContainer?.classList.remove('hidden');
+    } catch (error) {
+        console.error('Backtest error:', error);
+        showBacktestError(error.message || 'An error occurred during backtesting');
+    } finally {
+        button.disabled = false;
+    }
 }
 
 /**
@@ -358,43 +562,39 @@ async function fetchData() {
  */
 function setupEventListeners() {
     // Risk tolerance selector
-    const selector = document.getElementById('aggressiveness-selector');
+    const selector = $('aggressiveness-selector');
     selector.addEventListener('click', (e) => {
-        if (e.target.tagName === 'BUTTON' && !e.target.disabled) {
-            const mode = e.target.getAttribute('data-mode');
-            appState.aggressiveness = mode;
+        const button = e.target.closest('button[data-mode]');
+        if (!button || button.disabled) return;
 
-            selector.querySelectorAll('button').forEach(btn => {
-                btn.classList.remove('bg-blue-600');
-                btn.classList.add('bg-gray-700');
-            });
-            e.target.classList.add('bg-blue-600');
-            e.target.classList.remove('bg-gray-700');
-            
-            updateRiskDescription(RISK_DESCRIPTIONS[mode]);
-            
-            computeScore(appState);
-            updateUI(appState);
-        }
+        setRiskMode(button.getAttribute('data-mode'));
+        try {
+            localStorage.setItem(STORAGE_KEYS.RISK_MODE, appState.aggressiveness);
+        } catch { /* storage unavailable */ }
+        rescore();
     });
 
-    // Refresh button
-    const refreshButton = document.getElementById('refresh-button');
-    refreshButton.addEventListener('click', () => {
-        fetchData();
+    // Refresh button: disabled while fetching, then for a short cooldown
+    const refreshButton = $('refresh-button');
+    refreshButton.addEventListener('click', async () => {
+        const startedAt = Date.now();
         refreshButton.disabled = true;
         refreshButton.textContent = 'Refreshing...';
         refreshButton.classList.add('opacity-50', 'cursor-not-allowed');
 
+        await fetchData();
+        autoRefreshManager.markRefreshed();
+        refreshButton.textContent = 'Refresh';
+
+        const wait = Math.max(0, REFRESH_COOLDOWN_MS - (Date.now() - startedAt));
         setTimeout(() => {
             refreshButton.disabled = false;
-            refreshButton.textContent = 'Refresh';
             refreshButton.classList.remove('opacity-50', 'cursor-not-allowed');
-        }, 60000);
+        }, wait);
     });
 
     // Auto-refresh selector
-    document.getElementById('auto-refresh-select').addEventListener('change', (e) => {
+    $('auto-refresh-select').addEventListener('change', (e) => {
         const ms = parseInt(e.target.value, 10);
         if (ms > 0) {
             autoRefreshManager.start(ms);
@@ -404,57 +604,65 @@ function setupEventListeners() {
     });
 
     // Alert rule management
-    document.getElementById('add-alert-rule').addEventListener('click', () => {
-        const type = document.getElementById('alert-type').value;
-        const direction = document.getElementById('alert-direction').value;
-        const threshold = parseFloat(document.getElementById('alert-threshold').value);
-        if (isNaN(threshold)) { alert('Enter a valid threshold number'); return; }
-        alertManager.addRule({ type, direction, threshold });
+    $('add-alert-rule').addEventListener('click', () => {
+        const type = $('alert-type').value;
+        const direction = $('alert-direction').value;
+        const thresholdInput = $('alert-threshold');
+        const threshold = parseFloat(thresholdInput.value);
+        if (isNaN(threshold)) {
+            thresholdInput.setAttribute('aria-invalid', 'true');
+            thresholdInput.focus();
+            return;
+        }
+        thresholdInput.removeAttribute('aria-invalid');
+        if (alertManager.addRule({ type, direction, threshold })) {
+            thresholdInput.value = '';
+            alertManager.evaluate(appState);
+        }
         updateAlertUI();
     });
 
-    // Expose toggle/remove for alert rules
-    window._alertToggle = (id) => { alertManager.toggleRule(id); updateAlertUI(); };
-    window._alertRemove = (id) => { alertManager.removeRule(id); updateAlertUI(); };
-
     // Export/Import handlers
-    document.getElementById('btn-export-settings').addEventListener('click', () => exportSettings());
-    document.getElementById('btn-import-settings').addEventListener('change', async (e) => {
+    $('btn-export-settings').addEventListener('click', () => exportSettings());
+    $('btn-import-settings').addEventListener('change', async (e) => {
         const file = e.target.files[0];
+        const status = $('data-management-status');
         if (!file) return;
         try {
-            await importSettings(file);
-            const userSettings = loadSettings();
-            applySettings(userSettings);
-            computeScore(appState);
-            updateUI(appState);
-            initSettingsPanel(() => { computeScore(appState); updateUI(appState); });
-            alert('Settings imported successfully!');
+            const imported = await importSettings(file);
+            applySettings(imported.settings);
+            initSettingsPanel(rescore);
+            alertManager.reload();
+            updateAlertUI();
+            if (imported.autoRefreshInterval !== null) restoreAutoRefresh();
+            if (imported.aiModel) initializeModelSelector();
+            rescore();
+            status.textContent = 'Settings imported.';
+            status.className = 'text-xs mt-2 text-green-400';
         } catch (err) {
-            alert('Import failed: ' + err.message);
+            status.textContent = 'Import failed: ' + err.message;
+            status.className = 'text-xs mt-2 text-red-400';
         }
         e.target.value = '';
     });
-    document.getElementById('btn-export-history').addEventListener('click', () => exportScoreHistoryCSV(appState.log));
+    $('btn-export-history').addEventListener('click', () => exportScoreHistoryCSV(appState.log));
 
     // Reset zoom buttons
-    document.getElementById('reset-price-zoom').addEventListener('click', () => {
-        if (appState.charts.priceChart) {
-            appState.charts.priceChart.resetZoom();
-        }
+    $('reset-price-zoom').addEventListener('click', () => {
+        appState.charts.priceChart?.resetZoom();
     });
 
-    document.getElementById('reset-indicator-zoom').addEventListener('click', () => {
-        if (appState.charts.indicatorChart) {
-            appState.charts.indicatorChart.resetZoom();
-        }
+    $('reset-indicator-zoom').addEventListener('click', () => {
+        appState.charts.indicatorChart?.resetZoom();
     });
 
     // AI Analysis button
-    document.getElementById('get-ai-analysis').addEventListener('click', async () => {
+    $('get-ai-analysis').addEventListener('click', async () => {
+        const button = $('get-ai-analysis');
+        button.disabled = true;
         hideAIError();
         showAILoading();
-        
+
         try {
             const analysis = await getAIAnalysis(appState);
             hideAILoading();
@@ -462,153 +670,18 @@ function setupEventListeners() {
         } catch (error) {
             hideAILoading();
             showAIError(error.message);
+        } finally {
+            button.disabled = Boolean(inFlightFetch);
         }
+    });
+
+    // AI model selection
+    $('ai-model-selector').addEventListener('change', (e) => {
+        saveSelectedModel(e.target.value);
     });
 
     // Run Backtest button
-    document.getElementById('run-backtest').addEventListener('click', async () => {
-        try {
-            // Get configuration from input fields
-            const inSampleDays = parseInt(document.getElementById('in-sample-days').value) || 180;
-            const outSampleDays = parseInt(document.getElementById('out-sample-days').value) || 60;
-            const initialCapital = parseFloat(document.getElementById('initial-capital').value) || 10000;
-
-            // Calculate minimum required days
-            const minRequiredDays = inSampleDays + outSampleDays;
-
-            // Show loading state for data fetching
-            showBacktestLoading('Fetching historical data from Binance...');
-
-            let historicalData;
-            
-            try {
-                // Fetch 365+ days of historical data from Binance via multiTimeframeAPI
-                // This will automatically fallback to Coinbase if Binance fails
-                const priceData = await multiTimeframeAPI.fetchTimeframe('BTC', '1d');
-                
-                // Validate we received data
-                if (!priceData || !priceData.data || priceData.data.length === 0) {
-                    throw new Error('No data received from price APIs');
-                }
-
-                // Check if we have sufficient data
-                const dataCount = priceData.data.length;
-                if (dataCount < minRequiredDays) {
-                    showBacktestError(
-                        `Insufficient historical data for backtest. ` +
-                        `Received ${dataCount} days, but need at least ${minRequiredDays} days ` +
-                        `(${inSampleDays} in-sample + ${outSampleDays} out-sample).`
-                    );
-                    return;
-                }
-
-                // Convert data format from objects to arrays
-                // MultiTimeframeAPI returns: { timestamp, open, high, low, close, volume }
-                // Backtester expects: [timestamp, open, high, low, close, volume]
-                historicalData = priceData.data.map(candle => [
-                    candle.timestamp,
-                    candle.open,
-                    candle.high,
-                    candle.low,
-                    candle.close,
-                    candle.volume || 0
-                ]);
-
-                debug(`Successfully fetched ${historicalData.length} days of historical data from ${priceData.metadata?.source || 'unknown source'}`);
-
-            } catch (fetchError) {
-                console.error('Failed to fetch historical data:', fetchError);
-                showBacktestError(
-                    `Failed to fetch historical data: ${fetchError.message}. ` +
-                    `Please check your internet connection and try again.`
-                );
-                return;
-            }
-
-            // Update loading message
-            showBacktestLoading('Running walk-forward optimization...');
-
-            // Prepare WFO configuration
-            const config = {
-                inSampleDays,
-                outSampleDays,
-                stepDays: 30,
-                optimizationMethod: 'grid',
-                parameterGrid: {
-                    rsiThreshold: [30, 35, 40],
-                    macdThreshold: [0],
-                    bollingerPosition: [20, 25, 30]
-                },
-                optimizationMetric: 'sharpeRatio',
-                backtestConfig: {
-                    initialCapital,
-                    commission: 0.001,
-                    slippage: 0.0005
-                }
-            };
-
-            // Simple strategy function based on scoring logic
-            const strategyFunction = (data, currentBar, params = {}) => {
-                if (!data || currentBar < 1) return null;
-                
-                const current = data[currentBar];
-                const prev = data[currentBar - 1];
-                
-                // Simple buy signal based on RSI and MACD
-                const rsiThreshold = params.rsiThreshold || 35;
-                const bollingerThreshold = params.bollingerPosition || 25;
-                
-                if (current.rsi < rsiThreshold && current.bollingerPosition < bollingerThreshold) {
-                    return 'BUY';
-                } else if (current.rsi > 70 || current.bollingerPosition > 75) {
-                    return 'SELL';
-                }
-                
-                return null;
-            };
-
-            // Run walk-forward optimization
-            const wfoResults = await runWalkForwardOptimization(
-                config,
-                historicalData,
-                strategyFunction
-            );
-
-            // Update UI with results
-            updateWFOResults(wfoResults);
-            
-            // Show WFO results container
-            const wfoContainer = document.getElementById('wfo-results');
-            if (wfoContainer) {
-                wfoContainer.classList.remove('hidden');
-            }
-
-        } catch (error) {
-            console.error('Backtest error:', error);
-            showBacktestError(error.message || 'An error occurred during backtesting');
-        }
-    });
-
-    // Save API key button (only if no key is saved)
-    if (!getApiKey()) {
-        document.getElementById('save-api-key').addEventListener('click', () => {
-            const apiKey = document.getElementById('openrouter-api-key').value.trim();
-            
-            if (!apiKey) {
-                alert('Please enter an API key');
-                return;
-            }
-
-            if (!apiKey.startsWith('sk-or-')) {
-                alert('Invalid API key format. OpenRouter keys start with "sk-or-"');
-                return;
-            }
-
-            saveApiKey(apiKey);
-            alert('API key saved successfully! Refreshing page...');
-            location.reload(); // Reload to show saved state
-        });
-    }
+    $('run-backtest').addEventListener('click', runBacktest);
 }
 
 // Initialize when DOM is ready

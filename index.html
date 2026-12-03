@@ -4,7 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bitcoin Smart HODL Buy Signal Dashboard</title>
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; img-src 'self' data: https:; connect-src 'self' https://api.coingecko.com https://api.alternative.me https://mempool.space https://api.coinpaprika.com https://blockchain.info https://openrouter.ai https://api.binance.com https://api.exchange.coinbase.com; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none';">
+    <meta name="description" content="Client-side Bitcoin dashboard that combines technical, sentiment and on-chain indicators into a 0-100 buy signal score.">
+    <!-- fonts.googleapis.com / fonts.gstatic.com were missing, so the Inter
+         font was blocked; api.blockchain.info serves the 24h tx count.
+         (frame-ancestors is ignored in a meta CSP; set it as a header.) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://api.coingecko.com https://api.alternative.me https://mempool.space https://api.coinpaprika.com https://blockchain.info https://api.blockchain.info https://openrouter.ai https://api.binance.com https://api.exchange.coinbase.com https://cdn.jsdelivr.net; base-uri 'self'; form-action 'self'; object-src 'none';">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" integrity="sha384-zPzbVRXfR492Sd5D+HydTYCxxgHAfgVO8KERbLlpeH5unsmbAEXrscGUUqLZG9BM" crossorigin="anonymous"></script>
@@ -22,102 +26,111 @@
 
         <div id="dashboard-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <!-- Gauge Column -->
-            <div class="lg:col-span-1 bg-gray-800 p-6 rounded-lg shadow-lg flex flex-col items-center justify-center">
+            <div class="lg:col-span-1 bg-gray-800 p-6 rounded-lg shadow-lg flex flex-col items-center justify-start">
                 <h2 class="section-header-with-info text-xl font-semibold text-white mb-4">
-                    Buy Signal Score
-                    <div class="tooltip-wrapper">
+                    Signal Score
+                    <span class="tooltip-wrapper">
                         <span class="info-icon">ⓘ</span>
-                        <div class="info-tooltip tooltip-bottom">
-                            Composite score (0-100) from technical and on-chain indicators. 70+ = strong buy signal, lower = maybe wait. Weights shift based on your risk tolerance setting.
-                        </div>
-                    </div>
+                        <span class="info-tooltip tooltip-bottom">
+                            Composite 0–100 score from momentum, trend, sentiment and on-chain data. 65 or higher = Buy, 35 or lower = Sell, in between = Hold (leaning one way or the other). Your risk mode scales it.
+                        </span>
+                    </span>
                 </h2>
-                <div id="gauge-container" class="relative w-48 h-48 sm:w-56 sm:h-56">
+                <div id="gauge-container" class="relative w-48 h-48 sm:w-56 sm:h-56" role="img" aria-label="Signal score loading">
                     <svg class="transform -rotate-90" width="100%" height="100%" viewBox="0 0 120 120">
                         <circle cx="60" cy="60" r="54" fill="none" stroke="#374151" stroke-width="12" />
                         <circle id="score-ring" cx="60" cy="60" r="54" fill="none" stroke="#4f46e5" stroke-width="12" stroke-linecap="round"
                             stroke-dasharray="339.292" stroke-dashoffset="339.292" />
+                        <!-- Threshold notches at 35 (sell) and 65 (buy) -->
+                        <line x1="32.4" y1="98.0" x2="24.1" y2="109.4" stroke="#111827" stroke-width="2.5" />
+                        <line x1="32.4" y1="22.0" x2="24.1" y2="10.6" stroke="#111827" stroke-width="2.5" />
                     </svg>
                     <div class="absolute inset-0 flex items-center justify-center">
                         <span id="final-score" class="text-5xl font-bold text-white">--</span>
                     </div>
                 </div>
-                <p id="gauge-label" class="mt-4 text-lg text-gray-400">Loading...</p>
+                <p id="gauge-label" class="mt-4 text-2xl font-semibold text-gray-300" aria-live="polite">Loading…</p>
+                <p id="signal-status" class="text-sm text-gray-300 mt-1 text-center"></p>
+                <p id="score-scale" class="text-xs text-gray-400 mt-2"></p>
+                <p id="last-updated" class="text-xs text-gray-400 mt-1 text-center"></p>
                 
                 <!-- Sub-Scores Display -->
                 <div class="mt-4 w-full space-y-2">
                     <div class="flex justify-between text-sm">
                         <span class="section-header-with-info text-gray-400">
                             Momentum:
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-bottom">
-                                    Based on RSI and MACD. High = strong buying pressure, low = trend losing steam.
-                                </div>
-                            </div>
+                                <span class="info-tooltip tooltip-bottom">
+                                    Out of 25, from RSI, MACD and mempool congestion. Higher = oversold with momentum turning up, which favors buying. Lower = overbought or fading, which favors selling.
+                                </span>
+                            </span>
                         </span>
                         <span id="momentum-score" class="font-semibold text-white">--</span>
                     </div>
                     <div class="flex justify-between text-sm">
                         <span class="section-header-with-info text-gray-400">
                             Trend:
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-bottom">
-                                    Direction and strength via SMA and Bollinger Bands. Higher = solid uptrend, lower = sideways or down.
-                                </div>
-                            </div>
+                                <span class="info-tooltip tooltip-bottom">
+                                    Out of 25, from where price sits against its 50-day average and Bollinger Bands. Higher = stretched below them, a dip-buying setup. Lower = stretched above them, which favors selling.
+                                </span>
+                            </span>
                         </span>
                         <span id="trend-score" class="font-semibold text-white">--</span>
                     </div>
                     <div class="flex justify-between text-sm">
                         <span class="section-header-with-info text-gray-400">
                             Sentiment:
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-bottom">
-                                    From the Fear & Greed Index. Extreme fear = classic buy-the-dip territory. Extreme greed = maybe cool it.
-                                </div>
-                            </div>
+                                <span class="info-tooltip tooltip-bottom">
+                                    Out of 25, from the Fear & Greed Index and 24h volume. Higher = fearful market, classic buy-the-dip territory. Lower = greedy market, which favors taking profit.
+                                </span>
+                            </span>
                         </span>
                         <span id="sentiment-score" class="font-semibold text-white">--</span>
                     </div>
                     <div class="flex justify-between text-sm">
                         <span class="section-header-with-info text-gray-400">
                             On-Chain:
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-bottom">
-                                    Network health from mempool congestion, tx count, and volume. Tells you what's actually happening on-chain vs. just price action.
-                                </div>
-                            </div>
+                                <span class="info-tooltip tooltip-bottom">
+                                    Out of 25, from daily transaction count, unconfirmed transactions and fees. Higher = busy network settling cheaply. Lower = quiet network or a clogged, expensive mempool.
+                                </span>
+                            </span>
                         </span>
                         <span id="onchain-score" class="font-semibold text-white">--</span>
                     </div>
                     <div class="flex justify-between text-sm pt-2 border-t border-gray-700">
                         <span class="section-header-with-info text-gray-400">
                             Confidence:
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-bottom">
+                                <span class="info-tooltip tooltip-bottom">
                                     How much data we actually got. 80%+ means most sources came back and agree. Low confidence = take the score with a grain of salt.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </span>
                         <span id="confidence-level" class="font-semibold text-white">--</span>
                     </div>
+                    <p id="score-drivers" class="text-xs text-gray-400"></p>
                 </div>
 
                 <!-- Score Sparkline -->
                 <div class="pt-2 border-t border-gray-700 mt-2 w-full">
                     <div class="flex justify-between items-center text-sm">
-                        <span class="text-gray-400">Trend:</span>
+                        <span class="text-gray-400">Recent scores:</span>
                         <span id="score-trend-arrow" class="text-lg font-bold">--</span>
                     </div>
-                    <canvas id="score-sparkline" width="200" height="40" class="w-full mt-1"></canvas>
+                    <div class="relative h-10 w-full mt-1">
+                        <canvas id="score-sparkline" aria-label="Recent score history" role="img"></canvas>
+                    </div>
                 </div>
 
-                <button id="refresh-button" class="mt-4 py-2 px-6 bg-blue-600 hover:bg-blue-700 rounded-md font-semibold transition">Refresh</button>
+                <button id="refresh-button" class="mt-4 py-2 px-6 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold transition">Refresh</button>
 
                 <!-- Auto-Refresh Controls -->
                 <div id="auto-refresh-controls" class="mt-3 w-full">
@@ -132,10 +145,11 @@
                             <option value="1800000">30 min</option>
                         </select>
                     </div>
-                    <div id="auto-refresh-countdown" class="text-center text-xs text-gray-500 mt-1 hidden">
+                    <div id="auto-refresh-countdown" class="text-center text-xs text-gray-400 mt-1 hidden">
                         Next refresh in <span id="countdown-value">--</span>
                     </div>
                 </div>
+                <p class="mt-4 text-xs text-gray-400 text-center">Educational signal, not financial advice.</p>
             </div>
 
             <!-- Indicators & Controls Column -->
@@ -144,24 +158,24 @@
                 <div class="bg-gray-800 p-6 rounded-lg shadow-lg">
                     <h3 class="section-header-with-info text-lg font-semibold text-white mb-2">
                         Risk Tolerance
-                        <div class="tooltip-wrapper">
+                        <span class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
-                            <div class="info-tooltip tooltip-top">
-                                Changes how the score weights each indicator. Conservative = needs strong confirmation. Balanced = standard weights. Aggressive = triggers on weaker signals.
-                            </div>
-                        </div>
+                            <span class="info-tooltip tooltip-top">
+                                Scales the score. Conservative lowers it and marks weak readings down further; Balanced leaves it as calculated; Aggressive raises it. Your choice is remembered in this browser.
+                            </span>
+                        </span>
                     </h3>
-                    <p id="risk-description" class="text-sm text-gray-400 mb-4">Standard risk/reward balance</p>
-                    <div id="aggressiveness-selector" class="flex space-x-2 sm:space-x-4">
-                        <button data-mode="Conservative" class="flex-1 py-2 px-4 rounded-md bg-gray-700 text-white font-medium hover:bg-blue-600 transition">Conservative</button>
-                        <button data-mode="Balanced" class="flex-1 py-2 px-4 rounded-md bg-blue-600 text-white font-medium">Balanced</button>
-                        <button data-mode="Aggressive" class="flex-1 py-2 px-4 rounded-md bg-gray-700 text-white font-medium hover:bg-blue-600 transition">Aggressive</button>
+                    <p id="risk-description" class="text-sm text-gray-400 mb-4">Scores shown as calculated.</p>
+                    <div id="aggressiveness-selector" class="flex flex-wrap gap-2 sm:gap-4" role="group" aria-label="Risk tolerance">
+                        <button type="button" data-mode="Conservative" aria-pressed="false" class="flex-1 min-w-[6.5rem] py-2 px-3 rounded-md bg-gray-700 text-white font-medium hover:bg-blue-600 transition">Conservative</button>
+                        <button type="button" data-mode="Balanced" aria-pressed="true" class="flex-1 min-w-[6.5rem] py-2 px-3 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-600 transition">Balanced</button>
+                        <button type="button" data-mode="Aggressive" aria-pressed="false" class="flex-1 min-w-[6.5rem] py-2 px-3 rounded-md bg-gray-700 text-white font-medium hover:bg-blue-600 transition">Aggressive</button>
                     </div>
                 </div>
 
                 <!-- Advanced Settings Panel -->
                 <div class="bg-gray-800 p-6 rounded-lg shadow-lg">
-                    <button id="toggle-settings" class="flex items-center justify-between w-full text-left">
+                    <button type="button" id="toggle-settings" class="flex items-center justify-between w-full text-left" aria-expanded="false" aria-controls="settings-panel-content">
                         <h3 class="text-lg font-semibold text-white">Advanced Settings</h3>
                         <span id="settings-chevron" class="text-gray-400 transition-transform">&#9660;</span>
                     </button>
@@ -173,24 +187,25 @@
                     <h3 class="text-sm font-semibold text-white mb-2">Data Management</h3>
                     <div class="flex flex-wrap gap-2">
                         <button id="btn-export-settings" class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white">Export Settings</button>
-                        <label class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white cursor-pointer">
+                        <label class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white cursor-pointer focus-within:ring-2 focus-within:ring-blue-400">
                             Import Settings
-                            <input type="file" id="btn-import-settings" accept=".json" class="hidden">
+                            <input type="file" id="btn-import-settings" accept=".json" class="sr-only">
                         </label>
                         <button id="btn-export-history" class="px-3 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs text-white">Export History CSV</button>
                     </div>
+                    <p id="data-management-status" class="text-xs mt-2" role="status"></p>
                 </div>
 
                 <!-- Data Source Status -->
                 <div class="bg-gray-800 p-4 rounded-lg shadow-lg">
                     <h3 class="section-header-with-info text-sm font-semibold text-white mb-2">
                         Data Sources
-                        <div class="tooltip-wrapper">
+                        <span class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
-                            <div class="info-tooltip tooltip-top">
+                            <span class="info-tooltip tooltip-top">
                                 Status of each API we pull from. Green = got data, red = that source is down. Dashboard still works with partial data.
-                            </div>
-                        </div>
+                            </span>
+                        </span>
                     </h3>
                     <div id="data-status" class="flex flex-wrap gap-2 text-xs"></div>
                 </div>
@@ -200,108 +215,108 @@
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             BTC Price
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     Current BTC/USD from CoinGecko. Everything else is calculated off this.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="btc-price" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             50-Day SMA
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     50-day Simple Moving Average. Price above it = bullish, below = bearish. Filters out day-to-day noise.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="sma-50" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             Fear & Greed
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     Alternative.me Fear & Greed Index (0-100). 0-24 = Extreme Fear (historically a decent entry). 75-100 = Extreme Greed (be careful).
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="fear-greed" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             Daily RSI
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     Relative Strength Index (0-100). Below 30 = oversold, might be a buy. Above 70 = overbought, probably not the time.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="rsi" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             MACD Signal
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     MACD histogram -- difference between fast and slow EMAs. Bullish = positive momentum, Bearish = losing it.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="macd-signal" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             Bollinger Band
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     Where price sits within the Bollinger Bands. Lower (&lt;20%) = likely oversold, Mid (20-80%) = normal, Upper (&gt;80%) = likely overbought.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="bollinger-position" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             Mempool Congestion
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     How backed up the mempool is. Low = txs clearing fast, fees cheap. High = network is slammed.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="mempool-congestion" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             Network Activity
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
-                                    Unconfirmed tx count in the mempool. More txs = more people using the network.
-                                </div>
-                            </div>
+                                <span class="info-tooltip tooltip-top">
+                                    Bitcoin transactions confirmed in the last 24 hours (Blockchain.com). More txs = more people using the network.
+                                </span>
+                            </span>
                         </h4>
                         <p id="network-activity" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
                     <div class="bg-gray-800 p-4 rounded-lg shadow-lg text-center">
                         <h4 class="section-header-with-info text-sm font-medium text-gray-400">
                             24h Volume
-                            <div class="tooltip-wrapper">
+                            <span class="tooltip-wrapper">
                                 <span class="info-icon">ⓘ</span>
-                                <div class="info-tooltip tooltip-top">
+                                <span class="info-tooltip tooltip-top">
                                     24h trading volume across exchanges (USD). High volume = price moves have conviction behind them.
-                                </div>
-                            </div>
+                                </span>
+                            </span>
                         </h4>
                         <p id="volume-24h" class="text-2xl font-bold text-white mt-2">--</p>
                     </div>
@@ -314,32 +329,32 @@
             <h2 class="text-xl font-semibold text-white mb-2">
                 🎯 Dynamic Risk Parameters
             </h2>
-            <p class="text-sm text-gray-400 mb-4">ATR-based position sizing. Stop loss and take profit levels adjust with volatility.</p>
+            <p class="text-sm text-gray-400 mb-4 max-w-prose">Reference levels from recent volatility (ATR), for planning a long position. They are not a recommendation to trade at the current signal.</p>
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
-                    <p class="text-sm text-gray-400">ATR (14)</p>
+                    <p class="text-sm text-gray-300">ATR (14)</p>
                     <p id="atr-value" class="text-lg font-bold text-white mt-1">--</p>
                 </div>
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
-                    <p class="text-sm text-gray-400">Stop Loss</p>
-                    <p id="stop-loss" class="text-lg font-bold text-red-500 mt-1">--</p>
+                    <p class="text-sm text-gray-300">Stop Loss</p>
+                    <p id="stop-loss" class="text-lg font-bold text-red-300 mt-1">--</p>
                 </div>
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
-                    <p class="text-sm text-gray-400">Take Profit</p>
-                    <p id="take-profit" class="text-lg font-bold text-green-500 mt-1">--</p>
+                    <p class="text-sm text-gray-300">Take Profit</p>
+                    <p id="take-profit" class="text-lg font-bold text-green-300 mt-1">--</p>
                 </div>
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
-                    <p class="text-sm text-gray-400">Volatility Regime</p>
+                    <p class="text-sm text-gray-300">Volatility Regime</p>
                     <p id="vol-regime" class="text-lg font-bold mt-1">--</p>
                 </div>
                 <div class="bg-gray-700 p-4 rounded-lg text-center">
-                    <p class="text-sm text-gray-400">Position Size Adj</p>
-                    <p id="position-size" class="text-lg font-bold text-blue-500 mt-1">--</p>
+                    <p class="text-sm text-gray-300">Position Size Adj</p>
+                    <p id="position-size" class="text-lg font-bold text-blue-300 mt-1">--</p>
                 </div>
             </div>
             <div class="mt-4 bg-gray-700 p-4 rounded-lg">
                 <div class="flex justify-between items-center">
-                    <span class="text-sm text-gray-400">Risk/Reward Ratio:</span>
+                    <span class="text-sm text-gray-300">Risk/Reward Ratio:</span>
                     <span id="risk-reward" class="text-lg font-bold text-white">--</span>
                 </div>
             </div>
@@ -351,7 +366,7 @@
                 <h2 class="text-xl font-semibold text-white">
                     📈 Walk-Forward Backtesting
                 </h2>
-                <button id="run-backtest" class="px-4 py-2 bg-green-600 hover:bg-green-700 rounded-md font-semibold transition">
+                <button id="run-backtest" class="px-4 py-2 bg-green-700 hover:bg-green-800 text-white rounded-md font-semibold transition">
                     Run Backtest
                 </button>
             </div>
@@ -360,24 +375,24 @@
             <!-- Backtest Configuration -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                 <div>
-                    <label class="block text-sm text-gray-400 mb-2">In-Sample Days</label>
-                    <input type="number" id="in-sample-days" value="180"
+                    <label for="in-sample-days" class="block text-sm text-gray-400 mb-2">In-Sample Days</label>
+                    <input type="number" id="in-sample-days" value="180" min="30" max="600" step="1"
                            class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-2">Out-Sample Days</label>
-                    <input type="number" id="out-sample-days" value="60"
+                    <label for="out-sample-days" class="block text-sm text-gray-400 mb-2">Out-Sample Days</label>
+                    <input type="number" id="out-sample-days" value="60" min="10" max="365" step="1"
                            class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-2">Initial Capital</label>
-                    <input type="number" id="initial-capital" value="10000"
+                    <label for="initial-capital" class="block text-sm text-gray-400 mb-2">Initial Capital (USD)</label>
+                    <input type="number" id="initial-capital" value="10000" min="100" step="100"
                            class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
                 </div>
             </div>
 
             <!-- Backtest Results Container -->
-            <div id="backtest-results" class="mt-4">
+            <div id="backtest-results" class="mt-4" aria-live="polite">
                 <p class="text-gray-400 text-center py-4">Run a backtest to see results</p>
             </div>
 
@@ -416,49 +431,54 @@
                 <div>
                     <h2 class="section-header-with-info text-xl font-semibold text-white">
                         🤖 AI Trading Analysis
-                        <div class="tooltip-wrapper">
+                        <span class="tooltip-wrapper">
                             <span class="info-icon">ⓘ</span>
-                            <div class="info-tooltip tooltip-top">
+                            <span class="info-tooltip tooltip-top">
                                 Sends all indicator data to the selected LLM for a second opinion. The model sees the same numbers you do and gives its read on the setup.
-                            </div>
-                        </div>
+                            </span>
+                        </span>
                     </h2>
                     <p class="text-sm text-gray-400 mt-1">Powered by OpenRouter AI</p>
                 </div>
-                <button id="get-ai-analysis" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 rounded-md font-semibold transition">
+                <button id="get-ai-analysis" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md font-semibold transition">
                     Get AI Analysis
                 </button>
             </div>
             
             <!-- API Key Input -->
             <div id="api-key-section" class="mb-4">
-                <label class="block text-sm text-gray-400 mb-2">
+                <label for="openrouter-api-key" class="block text-sm text-gray-400 mb-2">
                     OpenRouter API Key
                     <span id="key-saved-status" class="hidden text-green-400 ml-2">✓ Saved</span>
                 </label>
                 <div class="flex gap-2">
-                    <input type="password" id="openrouter-api-key" placeholder="sk-or-v1-..."
-                           class="flex-1 px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:border-purple-500">
-                    <button id="save-api-key" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded-md font-semibold transition">Save</button>
+                    <input type="password" id="openrouter-api-key" placeholder="sk-or-v1-..." autocomplete="off" spellcheck="false"
+                           class="flex-1 px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:border-purple-500 disabled:opacity-60">
+                    <button type="button" id="save-api-key" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded-md font-semibold transition">Save</button>
+                    <button type="button" id="remove-api-key" class="hidden px-4 py-2 bg-gray-700 hover:bg-red-700 rounded-md font-semibold transition">Remove</button>
                 </div>
-                <p class="text-xs text-gray-500 mt-1">Get your API key from <a href="https://openrouter.ai/keys" target="_blank" class="text-purple-400 hover:underline">openrouter.ai/keys</a></p>
+                <p id="api-key-message" class="text-xs mt-1" role="status"></p>
+                <p class="text-xs text-gray-400 mt-1 max-w-prose">
+                    Get a key from <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="text-purple-400 hover:underline">openrouter.ai/keys</a>.
+                    It is stored only in this browser (base64-encoded, not encrypted) and sent only to OpenRouter. Use a key with a spending limit.
+                </p>
             </div>
 
             <!-- AI Model Selector -->
             <div class="mb-4">
                 <label class="section-header-with-info block text-sm text-gray-400 mb-2">
                     Model
-                    <div class="tooltip-wrapper">
+                    <span class="tooltip-wrapper">
                         <span class="info-icon">ⓘ</span>
-                        <div class="info-tooltip tooltip-top">
+                        <span class="info-tooltip tooltip-top">
                             Pick which model reviews your data. They each have different tendencies -- some lean cautious, others more aggressive.
-                        </div>
-                    </div>
+                        </span>
+                    </span>
                 </label>
                 <select id="ai-model-selector" class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:border-purple-500">
                     <!-- Options will be populated by JavaScript -->
                 </select>
-                <p class="text-xs text-gray-500 mt-1">Each model has its own style and tradeoffs</p>
+                <p class="text-xs text-gray-400 mt-1">Each model has its own style and tradeoffs</p>
             </div>
 
             <!-- AI Analysis Display -->
@@ -476,36 +496,36 @@
                         <div>
                             <p class="section-header-with-info text-xs text-gray-400">
                                 AI Confidence
-                                <div class="tooltip-wrapper">
+                                <span class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
-                                    <div class="info-tooltip tooltip-top">
+                                    <span class="info-tooltip tooltip-top">
                                         Model's self-reported confidence (0-100%). Higher means the indicators lined up more clearly in its view.
-                                    </div>
-                                </div>
+                                    </span>
+                                </span>
                             </p>
                             <p id="ai-confidence" class="text-lg font-semibold text-white">--</p>
                         </div>
                         <div>
                             <p class="section-header-with-info text-xs text-gray-400">
                                 Risk Assessment
-                                <div class="tooltip-wrapper">
+                                <span class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
-                                    <div class="info-tooltip tooltip-top">
+                                    <span class="info-tooltip tooltip-top">
                                         Model's take on current market risk (Low/Medium/High) based on volatility, trend strength, and downside potential. Size accordingly.
-                                    </div>
-                                </div>
+                                    </span>
+                                </span>
                             </p>
                             <p id="ai-risk" class="text-lg font-semibold text-white">--</p>
                         </div>
                         <div>
                             <p class="section-header-with-info text-xs text-gray-400">
                                 Time Horizon
-                                <div class="tooltip-wrapper">
+                                <span class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
-                                    <div class="info-tooltip tooltip-top">
+                                    <span class="info-tooltip tooltip-top">
                                         How long the model thinks you'd want to hold (Short = days-weeks, Medium = weeks-months, Long = months+).
-                                    </div>
-                                </div>
+                                    </span>
+                                </span>
                             </p>
                             <p id="ai-timeframe" class="text-lg font-semibold text-white">--</p>
                         </div>
@@ -514,13 +534,13 @@
             </div>
 
             <!-- Loading State -->
-            <div id="ai-loading" class="hidden text-center py-8">
+            <div id="ai-loading" class="hidden text-center py-8" role="status">
                 <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500"></div>
                 <p class="text-gray-400 mt-2">AI is analyzing market data...</p>
             </div>
 
             <!-- Error State -->
-            <div id="ai-error" class="hidden bg-red-900/20 border border-red-800 p-4 rounded-md">
+            <div id="ai-error" class="hidden bg-red-900/20 border border-red-800 p-4 rounded-md" role="alert">
                 <p class="text-red-400"></p>
             </div>
         </div>
@@ -536,19 +556,19 @@
                         <div>
                             <h3 class="section-header-with-info text-lg font-semibold text-white">
                                 Price & Technical Indicators
-                                <div class="tooltip-wrapper">
+                                <span class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
-                                    <div class="info-tooltip tooltip-top">
+                                    <span class="info-tooltip tooltip-top">
                                         BTC price with 50-day SMA and Bollinger Bands overlaid. Price touching the lower band often means oversold.
-                                    </div>
-                                </div>
+                                    </span>
+                                </span>
                             </h3>
                             <p class="text-sm text-gray-400 mt-1">BTC price with Bollinger Bands and 50-day SMA</p>
                         </div>
                         <button id="reset-price-zoom" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded transition">Reset Zoom</button>
                     </div>
                     <div class="relative" style="height: 400px;">
-                        <canvas id="price-chart"></canvas>
+                        <canvas id="price-chart" role="img" aria-label="Bitcoin price chart"></canvas>
                         <div id="price-chart-loading" class="absolute inset-0 flex items-center justify-center bg-gray-800 bg-opacity-90">
                             <span class="text-gray-400">Loading chart data...</span>
                         </div>
@@ -564,19 +584,19 @@
                         <div>
                             <h3 class="section-header-with-info text-lg font-semibold text-white">
                                 RSI & MACD Indicators
-                                <div class="tooltip-wrapper">
+                                <span class="tooltip-wrapper">
                                     <span class="info-icon">ⓘ</span>
-                                    <div class="info-tooltip tooltip-top">
+                                    <span class="info-tooltip tooltip-top">
                                         RSI and MACD plotted together with reference lines. RSI: overbought &gt;70, oversold &lt;30. MACD: watch for signal line crossovers.
-                                    </div>
-                                </div>
+                                    </span>
+                                </span>
                             </h3>
                             <p class="text-sm text-gray-400 mt-1">Momentum indicators with threshold lines</p>
                         </div>
                         <button id="reset-indicator-zoom" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded transition">Reset Zoom</button>
                     </div>
                     <div class="relative" style="height: 400px;">
-                        <canvas id="indicator-chart"></canvas>
+                        <canvas id="indicator-chart" role="img" aria-label="RSI and MACD chart"></canvas>
                         <div id="indicator-chart-loading" class="absolute inset-0 flex items-center justify-center bg-gray-800 bg-opacity-90">
                             <span class="text-gray-400">Loading chart data...</span>
                         </div>
@@ -593,12 +613,12 @@
         <div class="mt-8 bg-gray-800 p-6 rounded-lg shadow-lg">
             <h2 class="section-header-with-info text-xl font-semibold text-white mb-4">
                 Calculation History (Last 10)
-                <div class="tooltip-wrapper">
+                <span class="tooltip-wrapper">
                     <span class="info-icon">ⓘ</span>
-                    <div class="info-tooltip tooltip-top">
+                    <span class="info-tooltip tooltip-top">
                         Last 10 calculations with score, risk mode, confidence, and timestamp. Useful for seeing how the signal has been trending.
-                    </div>
-                </div>
+                    </span>
+                </span>
             </h2>
             <div id="score-log" class="space-y-2 text-gray-400">
                 <p>No calculations yet.</p>
@@ -607,22 +627,23 @@
 
         <!-- Alert System -->
         <div class="mt-8 bg-gray-800 p-6 rounded-lg shadow-lg">
-            <h2 class="text-xl font-semibold text-white mb-4">Alert Rules</h2>
+            <h2 class="text-xl font-semibold text-white mb-1">Alert Rules</h2>
+            <p class="text-sm text-gray-400 mb-4 max-w-prose">Checked on every refresh while this tab is open. A rule fires once, then re-arms when the value moves back across the threshold.</p>
 
             <!-- Add Rule Form -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
-                <select id="alert-type" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                <select id="alert-type" aria-label="Alert metric" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
                     <option value="score">Score</option>
                     <option value="price">Price</option>
                     <option value="rsi">RSI</option>
                     <option value="fng">Fear & Greed</option>
                 </select>
-                <select id="alert-direction" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
-                    <option value="above">Crosses Above</option>
-                    <option value="below">Drops Below</option>
+                <select id="alert-direction" aria-label="Alert direction" class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                    <option value="above">Rises to / above</option>
+                    <option value="below">Drops to / below</option>
                 </select>
-                <input type="number" id="alert-threshold" placeholder="Value"
-                       class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs">
+                <input type="number" id="alert-threshold" placeholder="Value" aria-label="Alert threshold"
+                       class="px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-xs aria-[invalid=true]:border-red-500">
                 <button id="add-alert-rule" class="px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded text-white text-xs font-semibold">
                     Add Rule
                 </button>
@@ -636,11 +657,15 @@
             <!-- Alert History -->
             <details class="mt-2">
                 <summary class="text-sm text-gray-400 cursor-pointer hover:text-gray-300">Alert History</summary>
-                <div id="alert-history-list" class="mt-2 space-y-1 text-xs text-gray-500 max-h-40 overflow-y-auto">
+                <div id="alert-history-list" class="mt-2 space-y-1 text-xs text-gray-400 max-h-40 overflow-y-auto">
                     <p>No alerts fired yet.</p>
                 </div>
             </details>
         </div>
+
+        <footer class="mt-8 text-center text-xs text-gray-400">
+            Educational tool, not financial advice. Scores are heuristics built from free public data and can be wrong or delayed.
+        </footer>
     </main>
 
     <!-- Load JavaScript Modules -->

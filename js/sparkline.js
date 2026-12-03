@@ -19,21 +19,27 @@ export function updateSparkline(log) {
     }
 
     const diff = scores[scores.length - 1] - scores[0];
-    let arrowChar, color;
+    let arrowChar, rgb, label;
 
     if (diff > 3) {
         arrowChar = '\u2191';
-        color = 'rgb(34, 197, 94)';
+        rgb = '34, 197, 94';
+        label = 'Score trending up';
     } else if (diff < -3) {
         arrowChar = '\u2193';
-        color = 'rgb(239, 68, 68)';
+        rgb = '239, 68, 68';
+        label = 'Score trending down';
     } else {
         arrowChar = '\u2192';
-        color = 'rgb(234, 179, 8)';
+        rgb = '234, 179, 8';
+        label = 'Score flat';
     }
 
+    const color = `rgb(${rgb})`;
     arrow.textContent = arrowChar;
     arrow.style.color = color;
+    arrow.setAttribute('aria-label', label);
+    arrow.title = label;
 
     if (sparklineChart) {
         sparklineChart.destroy();
@@ -46,7 +52,8 @@ export function updateSparkline(log) {
             datasets: [{
                 data: scores,
                 borderColor: color,
-                backgroundColor: color + '33',
+                // was `color + '33'`, i.e. "rgb(...)33" — an invalid CSS colour
+                backgroundColor: `rgba(${rgb}, 0.2)`,
                 borderWidth: 2,
                 pointRadius: 0,
                 tension: 0.4,
@@ -54,7 +61,9 @@ export function updateSparkline(log) {
             }]
         },
         options: {
-            responsive: false,
+            // responsive: the canvas is CSS-stretched to full width, so a fixed
+            // 200px bitmap rendered blurry
+            responsive: true,
             maintainAspectRatio: false,
             animation: { duration: 300 },
             plugins: { legend: { display: false }, tooltip: { enabled: false } },

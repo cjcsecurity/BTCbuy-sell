@@ -117,8 +117,9 @@ export class DynamicRiskManager {
         const potentialReward = (takeProfit - currentPrice) * positionSize;
         const riskReward = potentialReward / potentialRisk;
 
-        // Check minimum RR ratio
-        if (riskReward < this.config.minRiskReward) {
+        // Check minimum RR ratio. TP and SL are both ATR multiples, so R:R is
+        // often exactly the minimum; allow for floating-point rounding.
+        if (riskReward + 1e-9 < this.config.minRiskReward) {
             return {
                 size: 0,
                 reason: `Risk/Reward ${riskReward.toFixed(2)} below minimum ${this.config.minRiskReward}`,

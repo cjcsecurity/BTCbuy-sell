@@ -17,7 +17,10 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
     const {
         inSampleDays = 180,
         outSampleDays = 60,
-        stepDays = 30,
+        // Step defaults to the out-of-sample length. A smaller step makes
+        // consecutive OOS windows overlap, and chaining their equity then
+        // counts the same days (and trades) more than once.
+        stepDays = outSampleDays,
         optimizationMethod = 'grid', // 'grid' or 'bayesian'
         parameterGrid = {},
         parameterBounds = {},
@@ -34,7 +37,10 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
     );
 
     debug(`Created ${windows.length} walk-forward windows`);
-    
+    if (stepDays < outSampleDays) {
+        debug(`WFO warning: stepDays (${stepDays}) < outSampleDays (${outSampleDays}); out-of-sample windows overlap and combined equity double-counts`);
+    }
+
     const results = {
         windows: [],
         summary: {
@@ -108,10 +114,18 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
             const degradation = calculateDegradation(inSampleScore, outSampleScore);
             const isRobust = degradation.acceptable;
 
-            // Update combined equity
+            // Update combined equity. finalCapital includes any position
+            // force-closed at the end of the window; the last equity point
+            // does not. Skip each curve's first point after the first window,
+            // since it repeats the previous window's closing capital.
             if (outSampleResults.equity && outSampleResults.equity.length > 0) {
-                combinedCapital = outSampleResults.equity[outSampleResults.equity.length - 1];
-                results.combinedEquity.push(...outSampleResults.equity);
+                const curve = results.combinedEquity.length > 0
+                    ? outSampleResults.equity.slice(1)
+                    : outSampleResults.equity;
+                results.combinedEquity.push(...curve);
+                combinedCapital = Number.isFinite(outSampleResults.finalCapital)
+                    ? outSampleResults.finalCapital
+                    : outSampleResults.equity[outSampleResults.equity.length - 1];
                 results.combinedTrades.push(...outSampleResults.trades);
             }
 
@@ -153,24 +167,19 @@ export async function runWalkForwardOptimization(config, historicalData, strateg
     if (results.summary.successfulWindows > 0) {
         results.summary.avgInSampleScore = totalInSampleScore / results.summary.successfulWindows;
         results.summary.avgOutSampleScore = totalOutSampleScore / results.summary.successfulWindows;
-        results.summary.avgDegradation = 
-            (results.summary.avgInSampleScore - results.summary.avgOutSampleScore) / 
-            results.summary.avgInSampleScore;
+        // Divide by |IS| so a negative in-sample score doesn't flip the sign,
+        // and avoid Infinity/NaN when the in-sample score is zero.
+        const isScore = results.summary.avgInSampleScore;
+        results.summary.avgDegradation = isScore !== 0
+            ? (isScore - results.summary.avgOutSampleScore) / Math.abs(isScore)
+            : 0;
     }
 
     // Find most consistent parameters
     results.mostConsistentParameters = findMostConsistentParameters(results.optimalParameters);
     
     // Calculate final combined metrics
-    if (results.combinedTrades.length > 0) {
-        const returns = [];
-        for (let i = 1; i < results.combinedEquity.length; i++) {
-            returns.push(
-                (results.combinedEquity[i] - results.combinedEquity[i - 1]) / 
-                results.combinedEquity[i - 1]
-            );
-        }
-
+    if (results.summary.successfulWindows > 0) {
         results.combinedMetrics = {
             finalCapital: combinedCapital,
             totalReturn: (combinedCapital - (backtestConfig.initialCapital || 10000)) / 

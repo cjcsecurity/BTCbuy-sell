@@ -3,15 +3,58 @@
 import { debug } from './utils.js';
 
 /**
- * Calculate RSI (Relative Strength Index)
+ * Accept either a plain array of closing prices or an array of OHLC rows
+ * ([timestamp, open, high, low, close]) and return the closing prices.
  */
-export function calculateRSI(ohlc, period = 14) {
-    if (!ohlc || ohlc.length <= period) {
-        debug(`Not enough OHLC data to calculate RSI. Need more than ${period} data points, got ${ohlc?.length}`);
+function toCloses(series) {
+    if (!series || series.length === 0) return [];
+    return typeof series[0] === 'number' ? series : series.map(row => row[4]);
+}
+
+/**
+ * Aggregate intraday OHLC rows ([timestamp, open, high, low, close]) into
+ * UTC daily candles. CoinGecko's free OHLC endpoint only returns daily-ish
+ * candles for 31+ days as 4-DAY bars, so we request 4-hour bars (days=30)
+ * and roll them up here to get true daily candles for ATR.
+ *
+ * @param {Array<Array<number>>} ohlc - Intraday rows, any order
+ * @returns {Array<Array<number>>} Daily rows [dayStartMs, open, high, low, close], ascending
+ */
+export function aggregateDailyCandles(ohlc) {
+    if (!Array.isArray(ohlc) || ohlc.length === 0) return [];
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const sorted = [...ohlc].sort((a, b) => a[0] - b[0]);
+    const days = new Map();
+
+    for (const [ts, open, high, low, close] of sorted) {
+        // CoinGecko timestamps mark the candle CLOSE, so shift back 1ms to put
+        // a candle closing exactly at midnight into the day it belongs to.
+        const day = Math.floor((ts - 1) / DAY_MS) * DAY_MS;
+        const candle = days.get(day);
+        if (!candle) {
+            days.set(day, [day, open, high, low, close]);
+        } else {
+            candle[2] = Math.max(candle[2], high);
+            candle[3] = Math.min(candle[3], low);
+            candle[4] = close;
+        }
+    }
+
+    return [...days.values()];
+}
+
+/**
+ * Calculate RSI (Relative Strength Index) with Wilder's smoothing.
+ * @param {Array<number>|Array<Array<number>>} series - Closing prices or OHLC rows
+ */
+export function calculateRSI(series, period = 14) {
+    if (!series || series.length <= period) {
+        debug(`Not enough data to calculate RSI. Need more than ${period} data points, got ${series?.length}`);
         return null;
     }
-    
-    const closes = ohlc.map(data => data[4]);
+
+    const closes = toCloses(series);
     const changes = [];
     for (let i = 1; i < closes.length; i++) {
         changes.push(closes[i] - closes[i - 1]);
@@ -93,18 +136,22 @@ export function calculateBollingerBands(prices, period = 20, stdDev = 2) {
     
     const currentPrice = prices[prices.length - 1];
     const bandWidth = upper - lower;
-    const position = ((currentPrice - lower) / bandWidth) * 100;
+    // Flat prices give zero-width bands; call that the middle instead of NaN.
+    const position = bandWidth > 0 ? ((currentPrice - lower) / bandWidth) * 100 : 50;
     
     return { upper, middle, lower, position };
 }
 
 /**
- * Calculate RSI array for all data points using Wilder's smoothing
+ * Calculate RSI array using Wilder's smoothing.
+ * Returns series.length - period values; the first value lines up with
+ * input index `period`.
+ * @param {Array<number>|Array<Array<number>>} series - Closing prices or OHLC rows
  */
-export function calculateRSIArray(ohlc, period = 14) {
-    if (!ohlc || ohlc.length <= period) return [];
+export function calculateRSIArray(series, period = 14) {
+    if (!series || series.length <= period) return [];
 
-    const closes = ohlc.map(data => data[4]);
+    const closes = toCloses(series);
     const rsiArray = [];
 
     // Calculate price changes
