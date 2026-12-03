@@ -21,13 +21,14 @@ export function tanh(x) {
 /**
  * Normalize value to 0-100 scale using sigmoid
  * @param {number} value - Raw value to normalize
- * @param {number} target - Target/ideal value (gets highest score)
- * @param {number} range - Range of variation
+ * @param {number} target - Midpoint: this value scores exactly 50
+ * @param {number} range - Spread of the curve (must be > 0)
  * @param {boolean} inverse - If true, lower values score higher
  */
 export function normalizeToScore(value, target, range, inverse = false) {
-    if (value === null || value === undefined) return 0;
-    const normalized = inverse 
+    if (value === null || value === undefined || !Number.isFinite(value)) return 0;
+    if (!(range > 0)) return 50;
+    const normalized = inverse
         ? sigmoid(target - value, 0, 1/range)
         : sigmoid(value - target, 0, 1/range);
     return normalized * 100;
@@ -37,28 +38,61 @@ export function normalizeToScore(value, target, range, inverse = false) {
  * Format currency value
  */
 export function formatCurrency(val) {
-    return val ? `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--';
+    return Number.isFinite(val) ? `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--';
 }
 
 /**
  * Format number with decimals
  */
 export function formatNumber(val, decimals = 2) {
-    return val != null ? val.toFixed(decimals) : '--';
+    return Number.isFinite(val) ? val.toFixed(decimals) : '--';
 }
 
 /**
- * Format large numbers (millions)
+ * Format large numbers (millions, or billions when large enough)
  */
 export function formatLarge(val) {
-    return val ? `${(val / 1000000).toFixed(1)}M` : '--';
+    if (!Number.isFinite(val)) return '--';
+    if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(1)}B`;
+    return `${(val / 1e6).toFixed(1)}M`;
 }
 
 /**
  * Format thousands with 'k' suffix
  */
 export function formatThousands(val) {
-    return val ? `${(val / 1000).toFixed(0)}k` : '--';
+    return Number.isFinite(val) ? `${(val / 1000).toFixed(0)}k` : '--';
+}
+
+/**
+ * Read and JSON-parse a localStorage entry. Returns `fallback` when the key
+ * is missing, storage is unavailable, or the stored value is corrupt.
+ */
+export function readJSON(key, fallback = null) {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw == null ? fallback : JSON.parse(raw);
+    } catch {
+        return fallback;
+    }
+}
+
+/**
+ * fetch() with a timeout, so a stalled upstream API cannot hang the dashboard.
+ */
+export async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${new URL(url).host})`);
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -67,7 +101,11 @@ export function formatThousands(val) {
  * Disable: localStorage.removeItem('btc_debug')
  */
 export function debug(...args) {
-    if (localStorage.getItem('btc_debug') === 'true') {
+    let enabled = false;
+    try {
+        enabled = typeof localStorage !== 'undefined' && localStorage.getItem('btc_debug') === 'true';
+    } catch { /* storage unavailable (private mode, Node tests) */ }
+    if (enabled) {
         console.log('[BTC]', ...args);
     }
 }

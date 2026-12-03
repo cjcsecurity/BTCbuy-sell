@@ -65,7 +65,7 @@ A sophisticated, pure client-side web application that leverages ML-inspired ens
 - **AI-Powered Recommendations**: Get intelligent trading insights using advanced language models
 - **No Setup Required**: App works fully without AI features
 - **Your API Key**: Bring your own OpenRouter API key for AI analysis
-- **Secure Storage**: API key stored locally in browser (never transmitted to any server)
+- **Local Storage Only**: API key kept in this browser and sent only to OpenRouter (base64-encoded, not encrypted — use a key with a spending limit)
 - **Pay-As-You-Go**: Only pay for AI requests you make through OpenRouter
 
 ### ⚙️ Risk Controls
@@ -91,7 +91,7 @@ A sophisticated, pure client-side web application that leverages ML-inspired ens
 ### Prerequisites
 - Modern web browser (Chrome, Firefox, Safari, Edge)
 - Internet connection (for API access)
-- **No server or Node.js required!**
+- Any static file server (Python 3 or Node.js work). No build step and no backend.
 
 ### Installation
 
@@ -111,30 +111,32 @@ cd BTCbuy-sell
 
 ### Running Locally
 
-**Option 1: Using Windows Batch Script (Windows Users) ⭐**
+The app loads its code as ES modules, which browsers refuse to load from
+`file://`. Opening `index.html` by double-clicking shows an empty dashboard;
+serve the folder over HTTP instead.
+
+**macOS / Linux**
 ```bash
-# Double-click start-app.bat or run from command prompt:
-start-app.bat
+npm start            # = python3 -m http.server 8000
+# or: npm run start:node   (uses npx http-server)
 ```
-This will automatically open [`index.html`](index.html) in your default browser.
 
-**Option 2: Direct File Access (All Platforms)**
-Simply double-click [`index.html`](index.html) or open it in your browser. The app is a pure client-side application with no server requirements!
+**Windows**
+```bash
+start-app.bat        # starts http-server on port 3000 and opens the browser
+```
 
-**Option 3: Using a Local Web Server (Optional)**
-If you prefer to test with a local server (helps avoid potential CORS issues with some browsers):
+Then open `http://localhost:8000` (or `:3000` for the batch script).
+
+### Running Tests
 
 ```bash
-# Python 3.x
-python -m http.server 8000
-
-# Python 2.x
-python -m SimpleHTTPServer 8000
-
-# Node.js (if you have it installed)
-npx serve .
+npm test             # Node 22+, no dependencies to install
 ```
-Then open `http://localhost:8000` (or the appropriate port) in your browser.
+
+Unit tests in `tests/` cover the indicators, scoring and whipsaw filter,
+chart alignment, the backtest engine and walk-forward optimisation, alerts,
+settings validation, export/import and AI response parsing.
 
 ---
 
@@ -194,27 +196,41 @@ The dashboard includes **optional** AI-powered trading analysis. The app works f
 4. Click "Get AI Analysis" to receive AI-powered recommendations
 
 **API Key Features:**
-- 🔒 **Secure Storage**: Saved in browser localStorage (never sent to any servers)
+- 🔒 **Local Storage**: Saved in this browser's localStorage and sent only to OpenRouter. It is base64-encoded, not encrypted, so anything that can run script on the page or read your browser profile can read it. Use a key with a spending limit.
 - 🔄 **Persistence**: Only enter once, automatically loaded on subsequent visits
-- ✏️ **Editable**: Click "Change Key" button to update your API key
+- ✏️ **Editable**: "Change Key" replaces it, "Remove" deletes it
 - ✅ **Status Indicator**: Green checkmark shows when key is saved
 - ❌ **Completely Optional**: Dashboard works fully without AI features
+- 🧠 **Default model**: `anthropic/claude-sonnet-5.5`; the model list is fetched live from OpenRouter
 
 ### Refreshing Data
 1. Click the **"Refresh"** button to fetch latest data from all 5 APIs
-2. Button disables for 60 seconds to prevent rate limiting
+2. The button is disabled while fetching and for 30 seconds after, to stay inside free-tier rate limits
 3. Watch data source status badges update in real-time
+
+### Walk-Forward Backtest
+"Run Backtest" fetches ~2 years of daily candles (Coinbase, falling back to
+CoinGecko daily closes, then Binance), then tunes a long-only RSI + Bollinger
+mean-reversion strategy on each in-sample window and tests it on the
+following, non-overlapping out-of-sample window. Results show in-sample vs
+out-of-sample Sharpe, robustness, and the combined out-of-sample return next
+to buy-and-hold over the same span.
 
 ### Adjusting Risk Tolerance
 1. Select **Conservative**, **Balanced**, or **Aggressive** mode
 2. Score automatically recalculates based on new thresholds
 3. Review updated confidence level and sub-scores
 
-### Interpreting the Buy/Sell Score
-- **0-30 (Wait/Red)**: Market conditions not favorable for buying
-- **31-60 (Neutral/Yellow)**: Mixed signals, proceed with caution
-- **61-100 (Buy/Green)**: Strong accumulation opportunity
-  - **70+**: Strong Buy signal
+### Interpreting the Signal Score
+The verdict uses one symmetric scale (see `verdictFor` in `js/scoring.js`):
+
+- **65 or higher: Buy**
+- **55–64: Lean Buy**
+- **46–54: Hold**
+- **36–45: Lean Sell**
+- **35 or lower: Sell**
+
+A Buy or Sell reading becomes a confirmed signal only after 3 fresh readings in a row; the line under the verdict shows progress ("Buy signal confirming: 1 of 3 readings"). Each sub-score is shown out of 25, with the strongest and weakest factor named underneath.
 
 ### Using the Charts
 
@@ -235,8 +251,8 @@ The dashboard includes **optional** AI-powered trading analysis. The app works f
 
 Each displayed on the gauge card (0-25 points each):
 
-- **Momentum (0-25)**: Short-term signals (MACD, volume, mempool)
-- **Trend (0-25)**: Medium-term signals (SMA, Bollinger, RSI)
+- **Momentum (0-25)**: Short-term signals (MACD, RSI, mempool)
+- **Trend (0-25)**: Medium-term signals (SMA, Bollinger)
 - **Sentiment (0-25)**: Market psychology (Fear & Greed, volume)
 - **On-Chain (0-25)**: Blockchain metrics (network activity, fees)
 
@@ -268,10 +284,11 @@ Each displayed on the gauge card (0-25 points each):
 ### API Endpoints & Data Sources
 
 #### CoinGecko API
-- **Market Chart**: `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart`
-  - Returns: 90 days of price history for SMA and trend analysis
-- **OHLC Data**: `https://api.coingecko.com/api/v3/coins/bitcoin/ohlc`
-  - Returns: Open, High, Low, Close data for RSI calculation
+- **Market Chart**: `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?days=120&interval=daily`
+  - Returns: 120 daily closes used for price, SMA50, RSI(14), MACD and Bollinger Bands
+- **OHLC Data**: `https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?days=30`
+  - Returns: 4-hour candles, aggregated into daily candles for ATR and the volatility regime
+  - (For `days` > 30 the free endpoint returns 4-day candles, which is why it is not used for RSI)
 - [Documentation](https://www.coingecko.com/en/api)
 
 #### Alternative.me API
@@ -292,8 +309,8 @@ Each displayed on the gauge card (0-25 points each):
 - [Documentation](https://api.coinpaprika.com/)
 
 #### Blockchain.com API
-- **Transaction Count**: `https://blockchain.info/q/24hrtransactioncount`
-  - Returns: 24h network transaction count
+- **Stats**: `https://api.blockchain.info/stats`
+  - Returns: 24h network transaction count (`n_tx`). The older `/q/24hrtransactioncount` endpoint now returns 0.
 - **Unconfirmed Count**: `https://blockchain.info/q/unconfirmedcount`
   - Returns: Current unconfirmed transaction count
 - [Documentation](https://www.blockchain.com/api)
@@ -319,19 +336,22 @@ The dashboard uses a **weighted ensemble approach** that combines four sub-model
 
 1. **Data Collection**: Fetch from 5 APIs simultaneously
 2. **Sub-Score Calculation**: Each model produces 0-25 points
-3. **Ensemble Aggregation**: Sum all sub-scores (max 100)
+3. **Ensemble Aggregation**: Weighted average of the factor groups that have data: technical (momentum + trend) 25%, on-chain 25%, sentiment 15%, rescaled to 0-100. Derivatives (20%) and macro (15%) are reserved weights with no data source yet, so they are left out rather than counted as zero (counting them as zero used to cap the score at 65). A factor whose sources all failed is left out the same way.
 4. **Risk Adjustment**: Apply multiplier based on risk tolerance
 5. **Threshold Penalty**: Reduce score if below minimum threshold
 6. **Final Score**: Capped at 100, displayed with confidence level
 
 ### Score Range Meanings
 
-| Range | Label | Interpretation | Action |
-|-------|-------|----------------|--------|
-| 0-30 | Wait | Market conditions not favorable | Hold cash, wait for better entry |
-| 31-60 | Neutral | Mixed signals | Proceed with caution, DCA approach |
-| 61-100 | Buy | Strong accumulation opportunity | Consider buying |
-| 70+ | Strong Buy | Exceptional value detected | Strong accumulation signal |
+| Range | Label | Interpretation |
+|-------|-------|----------------|
+| 0-35 | Sell | Inputs lean strongly against buying |
+| 36-45 | Lean Sell | Mixed, tilting toward sell |
+| 46-54 | Hold | Mixed signals |
+| 55-64 | Lean Buy | Mixed, tilting toward buy |
+| 65-100 | Buy | Inputs lean strongly toward buying |
+
+If price data (CoinGecko) is unavailable the gauge shows **No signal** instead of a score. Other failed sources are listed under the gauge and their tiles show `--`.
 
 ### Risk Tolerance Effects
 
@@ -361,9 +381,9 @@ The dashboard uses a **weighted ensemble approach** that combines four sub-model
 
 #### Trend Score (0-25)
 ```
-- Price vs SMA50: 10 points (below SMA = opportunity)
-- Bollinger Position: 10 points (lower band = buy signal)
-- RSI Trend: 5 points (target 40, inverse scoring)
+- Price vs SMA50: 13 points (below SMA = opportunity)
+- Bollinger Position: 12 points (lower band = buy signal)
+(RSI was removed from Trend so it is not counted twice)
 ```
 
 #### Sentiment Score (0-25)

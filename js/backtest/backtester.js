@@ -4,22 +4,43 @@
 import { calculateAllMetrics } from '../analytics/metrics.js';
 
 /**
+ * Normalise whatever a strategy returns ('BUY', null, { action: 'BUY', ... })
+ * into a signal object. Strategies returning a bare string or null used to
+ * crash the engine on `signal.action`.
+ */
+function normalizeSignal(signal) {
+    if (!signal) return { action: null };
+    if (typeof signal === 'string') return { action: signal.toUpperCase() };
+    return signal;
+}
+
+/**
  * Backtest a trading strategy on historical data
- * 
+ *
+ * Strategy contract: `strategyFunction(dataSoFar, currentBar)` where
+ * `dataSoFar` is every bar up to and including the current one (no
+ * look-ahead) and `currentBar` is the bar object
+ * `{ date, open, high, low, close, volume, ...indicators }`. It returns
+ * 'BUY' | 'SELL' | 'EXIT' | null, or `{ action, stopLoss?, takeProfit? }`.
+ * 'SELL' opens a short when flat; use 'EXIT' to close a long without shorting.
+ *
  * @param {Object} config - Backtest configuration
- * @param {Array} historicalData - Historical OHLC and indicator data
+ * @param {Array} historicalData - Bar objects (see prepareBacktestData)
  * @param {Function} strategyFunction - Function that generates signals
  * @returns {Object} Backtest results
  */
 export async function runBacktest(config, historicalData, strategyFunction) {
     const {
         initialCapital = 10000,
-        positionSize = 0.1, // 10% of capital per trade
         commission = 0.001, // 0.1% commission
         slippage = 0.0005, // 0.05% slippage
         riskPerTrade = 0.02, // 2% risk per trade
         stopLossATRMultiplier = 2.0,
-        takeProfitATRMultiplier = 3.0
+        takeProfitATRMultiplier = 3.0,
+        // Bars skipped before trading. Set to 0 when indicators were
+        // precomputed on a longer series (otherwise a 60-day out-of-sample
+        // window only trades its last 10 days).
+        warmupBars = Math.max(50, 26 + 9) // max(SMA period, MACD slow + signal)
     } = config;
 
     const results = {
@@ -40,9 +61,6 @@ export async function runBacktest(config, historicalData, strategyFunction) {
     let currentPosition = null;
     let equityCurve = [initialCapital];
 
-    // Warm-up period: skip bars where indicators aren't valid yet
-    const warmupBars = Math.max(50, 26 + 9); // max(SMA period, MACD slow + signal)
-
     for (let i = 0; i < historicalData.length; i++) {
         const currentBar = historicalData[i];
 
@@ -54,7 +72,7 @@ export async function runBacktest(config, historicalData, strategyFunction) {
         }
 
         // Generate signal for current bar
-        const signal = await strategyFunction(historicalData.slice(0, i + 1), currentBar);
+        const signal = normalizeSignal(await strategyFunction(historicalData.slice(0, i + 1), currentBar));
         results.signals.push(signal);
 
         // Check if we have an open position

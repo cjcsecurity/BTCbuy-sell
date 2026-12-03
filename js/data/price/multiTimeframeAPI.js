@@ -73,38 +73,43 @@ class MultiTimeframeAPI {
      * 
      * @param {string} symbol - Trading symbol
      * @param {string} timeframe - Timeframe (e.g., '1h', '4h', '1d')
+     * @param {Object} [overrides] - e.g. { limit: 730 } for a longer history
      * @returns {Promise<Object>} OHLCV data
      */
-    async fetchTimeframe(symbol, timeframe) {
-        const config = TIMEFRAMES[timeframe];
-        if (!config) {
+    async fetchTimeframe(symbol, timeframe, overrides = {}) {
+        const base = TIMEFRAMES[timeframe];
+        if (!base) {
             throw new Error(`Invalid timeframe: ${timeframe}`);
         }
+        const config = { ...base, ...overrides };
 
         // Configure sources with fallback priority
         // For daily data in browser environment, prioritize CoinGecko (no CORS issues)
         const sources = [];
         
         if (config.interval === '1d') {
-            // For daily data, CoinGecko works best in browser (no CORS)
+            // Coinbase first: true daily OHLCV with CORS enabled. CoinGecko's
+            // free tier only offers daily closes (its OHLC endpoint returns
+            // 4-day candles beyond 30 days). Binance last: it answers HTTP 451
+            // from US IP addresses.
             sources.push(
                 {
-                    name: 'coingecko',
+                    name: 'coinbase',
                     priority: 1,
+                    fetchFn: () => this.fetchCoinbase(symbol, config),
+                    rateLimit: { maxCalls: 10, windowMs: 60000 }
+                },
+                {
+                    name: 'coingecko',
+                    priority: 2,
                     fetchFn: () => this.fetchCoinGecko(symbol, config),
                     rateLimit: { maxCalls: 10, windowMs: 60000 }
                 },
                 {
                     name: 'binance',
-                    priority: 2,
+                    priority: 3,
                     fetchFn: () => this.fetchBinance(symbol, config),
                     rateLimit: { maxCalls: 20, windowMs: 60000 }
-                },
-                {
-                    name: 'coinbase',
-                    priority: 3,
-                    fetchFn: () => this.fetchCoinbase(symbol, config),
-                    rateLimit: { maxCalls: 10, windowMs: 60000 }
                 }
             );
         } else {
@@ -127,10 +132,12 @@ class MultiTimeframeAPI {
 
         const result = await dataAggregator.fetchWithFallback(sources, {
             strategy: 'first-success',
-            timeout: 10000
+            timeout: 15000
         });
 
-        return this.normalizeOHLCV(result.data, symbol, timeframe);
+        const normalized = this.normalizeOHLCV(result.data, symbol, timeframe);
+        normalized.metadata.source = result.source;
+        return normalized;
     }
 
     /**
@@ -192,28 +199,52 @@ class MultiTimeframeAPI {
             '1d': 86400
         };
         
-        const granularity = granularityMap[config.interval] || 3600;
-        const end = Math.floor(Date.now() / 1000);
-        const start = end - (granularity * config.limit);
+        if (!granularityMap[config.interval]) {
+            throw new Error(`Coinbase does not support ${config.interval} candles`);
+        }
+        const granularity = granularityMap[config.interval];
 
-        const url = `${this.baseUrls.coinbase}/products/${coinbaseSymbol}/candles?granularity=${granularity}&start=${start}&end=${end}`;
-        
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`Coinbase API error: ${response.status}`);
+        // Coinbase caps a request at 300 candles and rejects larger ranges,
+        // so page backwards from now.
+        const MAX_PER_REQUEST = 300;
+        const byTimestamp = new Map();
+        let end = Math.floor(Date.now() / 1000);
+        let remaining = config.limit;
+
+        while (remaining > 0) {
+            const count = Math.min(remaining, MAX_PER_REQUEST);
+            const start = end - granularity * count;
+            const url = `${this.baseUrls.coinbase}/products/${coinbaseSymbol}/candles?granularity=${granularity}&start=${start}&end=${end}`;
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error(`Coinbase API error: ${response.status}`);
+            }
+
+            const page = await response.json();
+            if (!Array.isArray(page) || page.length === 0) break;
+
+            // Coinbase format: [timestamp, low, high, open, close, volume]
+            for (const candle of page) {
+                byTimestamp.set(candle[0], {
+                    timestamp: candle[0] * 1000, // Convert to milliseconds
+                    open: candle[3],
+                    high: candle[2],
+                    low: candle[1],
+                    close: candle[4],
+                    volume: candle[5]
+                });
+            }
+
+            remaining -= count;
+            end = start;
         }
 
-        const data = await response.json();
-        
-        // Coinbase format: [timestamp, low, high, open, close, volume]
-        return data.map(candle => ({
-            timestamp: candle[0] * 1000, // Convert to milliseconds
-            open: candle[3],
-            high: candle[2],
-            low: candle[1],
-            close: candle[4],
-            volume: candle[5]
-        })).reverse(); // Coinbase returns newest first
+        if (byTimestamp.size === 0) {
+            throw new Error('Coinbase returned no candles');
+        }
+
+        return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
     }
 
     /**
@@ -227,31 +258,37 @@ class MultiTimeframeAPI {
         const coinId = symbol === 'BTC' ? 'bitcoin' : symbol.toLowerCase();
 
         if (config.interval === '1d') {
-            const ohlcUrl = `${this.baseUrls.coingecko}/coins/${coinId}/ohlc?vs_currency=usd&days=${config.limit}`;
+            // The free OHLC endpoint returns 4-DAY candles for days > 30
+            // (365 days -> ~92 candles, too few for a backtest). market_chart
+            // with interval=daily returns one close per day instead; bars
+            // built from it are close-only (open = high = low = close).
+            const days = Math.min(config.limit, 365); // free-tier history limit
+            const url = `${this.baseUrls.coingecko}/coins/${coinId}/market_chart?vs_currency=usd&days=${days}&interval=daily`;
 
-            debug(`CoinGecko OHLC URL: ${ohlcUrl}`);
+            debug(`CoinGecko daily URL: ${url}`);
 
-            const response = await fetch(ohlcUrl);
+            const response = await fetch(url);
             if (!response.ok) {
                 throw new Error(`CoinGecko API error: ${response.status}`);
             }
 
-            const ohlcData = await response.json();
+            const chart = await response.json();
+            const prices = Array.isArray(chart?.prices) ? chart.prices : [];
 
-            debug(`CoinGecko returned ${ohlcData?.length || 0} OHLC candles`);
+            debug(`CoinGecko returned ${prices.length} daily closes`);
 
-            if (!ohlcData || ohlcData.length === 0) {
-                throw new Error('CoinGecko returned no OHLC data');
+            if (prices.length === 0) {
+                throw new Error('CoinGecko returned no daily prices');
             }
 
-            // CoinGecko OHLC format: [timestamp, open, high, low, close]
-            return ohlcData.map(candle => ({
-                timestamp: candle[0],
-                open: candle[1],
-                high: candle[2],
-                low: candle[3],
-                close: candle[4],
-                volume: null
+            const volumeByTs = new Map((chart.total_volumes || []).map(([ts, v]) => [ts, v]));
+            return prices.map(([timestamp, close]) => ({
+                timestamp,
+                open: close,
+                high: close,
+                low: close,
+                close,
+                volume: volumeByTs.get(timestamp) ?? null
             }));
         }
 

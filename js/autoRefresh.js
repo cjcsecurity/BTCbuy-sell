@@ -1,6 +1,8 @@
 // Bitcoin Smart HODL Buy Signal - Auto Refresh Manager
 
-const STORAGE_KEY = 'btc_auto_refresh_interval';
+import { STORAGE_KEYS } from './config.js';
+
+const STORAGE_KEY = STORAGE_KEYS.AUTO_REFRESH;
 const MIN_REFRESH_GAP = 30000; // 30s minimum between refreshes
 
 /**
@@ -82,6 +84,16 @@ class AutoRefreshManager {
             this.paused = false;
             this._startTicker();
         }
+    }
+
+    /**
+     * Note that a refresh just happened through another path (manual
+     * refresh button), so the countdown restarts instead of firing again
+     * a few seconds later.
+     */
+    markRefreshed() {
+        this.lastRefreshTime = Date.now();
+        if (this.intervalMs > 0) this.remainingMs = this.intervalMs;
     }
 
     /**

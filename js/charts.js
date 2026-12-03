@@ -1,6 +1,43 @@
 // Bitcoin Smart HODL Buy Signal - Chart Functions
 
 import { calculateRSIArray, calculateMACDArray, calculateBollingerBandsArray, calculateSMAArray } from './indicators.js';
+import { verdictFor } from './scoring.js';
+import { formatCurrency } from './utils.js';
+
+// Days shown on the charts. Indicators are computed over the full fetched
+// history first so the overlays are fully warmed up across the visible window.
+const DISPLAY_DAYS = 60;
+
+/**
+ * Left-pad an indicator array with nulls so index i lines up with price i.
+ */
+export function alignToLength(values, length) {
+    if (values.length >= length) return values.slice(values.length - length);
+    return [...Array(length - values.length).fill(null), ...values];
+}
+
+/**
+ * Build aligned chart series from daily [timestamp, price] pairs.
+ * Exported for tests.
+ */
+export function buildChartSeries(priceData, displayDays = DISPLAY_DAYS) {
+    const prices = priceData.map(p => p[1]);
+    const n = prices.length;
+    const start = Math.max(0, n - displayDays);
+    const visible = arr => alignToLength(arr, n).slice(start);
+
+    const bb = calculateBollingerBandsArray(prices);
+
+    return {
+        labels: priceData.slice(start).map(p => new Date(p[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })),
+        prices: prices.slice(start),
+        bbUpper: visible(bb.upper),
+        bbLower: visible(bb.lower),
+        sma50: visible(calculateSMAArray(prices, 50)),
+        rsi: visible(calculateRSIArray(prices)),
+        macdHistogram: visible(calculateMACDArray(prices))
+    };
+}
 
 /**
  * Update the price chart with indicators
@@ -16,30 +53,38 @@ export function updatePriceChart(appState) {
     document.getElementById('price-chart-error').classList.add('hidden');
 
     const ctx = document.getElementById('price-chart').getContext('2d');
-    
-    // Prepare data
-    const labels = appState.priceData.map(p => new Date(p[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
-    const prices = appState.priceData.map(p => p[1]);
-    
-    // Calculate indicators
-    const bb = calculateBollingerBandsArray(prices);
-    const sma = calculateSMAArray(prices, 50);
-    
-    // Prepare buy/sell signal markers
-    const signalPoints = [];
-    if (appState.log && appState.log.length > 0) {
-        appState.log.forEach(entry => {
-            const entryDate = new Date(entry.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            const index = labels.indexOf(entryDate);
-            if (index !== -1 && entry.score >= 50) {
-                signalPoints.push({
-                    x: index,
-                    y: prices[index],
-                    score: entry.score
-                });
-            }
-        });
-    }
+    const markerTooltip = points => ctx2 => `${ctx2.dataset.label}: score ${points[ctx2.dataIndex].score}`;
+
+    // Prepare data (Bollinger Bands used to be plotted without left-padding,
+    // which shifted them 19 days to the left of the price line)
+    const series = buildChartSeries(appState.priceData);
+    const { labels, prices } = series;
+    const bb = { upper: series.bbUpper, lower: series.bbLower };
+
+    // Buy and sell readings from the history log, on the same thresholds as
+    // the gauge verdict. Shapes differ (up/down triangle), not just color.
+    const buyPoints = [];
+    const sellPoints = [];
+    (appState.log || []).forEach(entry => {
+        const entryDate = new Date(entry.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const index = labels.indexOf(entryDate);
+        if (index === -1) return;
+        const tone = verdictFor(entry.score).tone;
+        if (tone !== 'buy' && tone !== 'sell') return;
+        const point = {
+            x: index,
+            y: Number.isFinite(entry.price) ? entry.price : prices[index],
+            score: entry.score
+        };
+        (tone === 'buy' ? buyPoints : sellPoints).push(point);
+    });
+
+    const canvas = document.getElementById('price-chart');
+    const first = prices.find(Number.isFinite);
+    const last = prices[prices.length - 1];
+    canvas.setAttribute('aria-label', Number.isFinite(first) && Number.isFinite(last)
+        ? `Bitcoin price over the last ${labels.length} days, from ${formatCurrency(first)} to ${formatCurrency(last)}, with Bollinger Bands and the 50-day average. ${buyPoints.length} buy and ${sellPoints.length} sell readings marked.`
+        : 'Bitcoin price chart');
 
     // Destroy existing chart
     if (appState.charts.priceChart) {
@@ -80,11 +125,11 @@ export function updatePriceChart(appState) {
                     borderWidth: 2,
                     fill: false,
                     pointRadius: 0,
-                    tension: 0.4
+                    tension: 0 // straight segments: smoothing invented price moves between closes
                 },
                 {
                     label: '50-Day SMA',
-                    data: [...Array(prices.length - sma.length).fill(null), ...sma],
+                    data: series.sma50,
                     borderColor: 'rgb(249, 115, 22)',
                     borderWidth: 2,
                     fill: false,
@@ -92,14 +137,29 @@ export function updatePriceChart(appState) {
                     tension: 0.4
                 },
                 {
-                    label: 'Buy Signals',
-                    data: signalPoints.map(p => ({ x: p.x, y: p.y })),
-                    backgroundColor: signalPoints.map(p => p.score >= 70 ? 'rgb(34, 197, 94)' : 'rgb(234, 179, 8)'),
-                    borderColor: signalPoints.map(p => p.score >= 70 ? 'rgb(34, 197, 94)' : 'rgb(234, 179, 8)'),
-                    pointRadius: 6,
-                    pointHoverRadius: 8,
+                    label: 'Buy readings',
+                    data: buyPoints.map(p => ({ x: p.x, y: p.y })),
+                    backgroundColor: 'rgb(34, 197, 94)',
+                    borderColor: 'rgb(17, 24, 39)',
+                    pointStyle: 'triangle',
+                    pointRadius: 7,
+                    pointHoverRadius: 9,
                     showLine: false,
-                    type: 'scatter'
+                    type: 'scatter',
+                    tooltipLabel: markerTooltip(buyPoints)
+                },
+                {
+                    label: 'Sell readings',
+                    data: sellPoints.map(p => ({ x: p.x, y: p.y })),
+                    backgroundColor: 'rgb(248, 113, 113)',
+                    borderColor: 'rgb(17, 24, 39)',
+                    pointStyle: 'triangle',
+                    rotation: 180,
+                    pointRadius: 7,
+                    pointHoverRadius: 9,
+                    showLine: false,
+                    type: 'scatter',
+                    tooltipLabel: markerTooltip(sellPoints)
                 }
             ]
         },
@@ -131,9 +191,8 @@ export function updatePriceChart(appState) {
                     displayColors: true,
                     callbacks: {
                         label: function(context) {
-                            if (context.dataset.label === 'Buy Signals') {
-                                const point = signalPoints[context.dataIndex];
-                                return `${context.dataset.label}: Score ${point.score}`;
+                            if (context.dataset.tooltipLabel) {
+                                return context.dataset.tooltipLabel(context);
                             }
                             let label = context.dataset.label || '';
                             if (label) {
@@ -193,7 +252,7 @@ export function updatePriceChart(appState) {
  * Update the indicator chart (RSI & MACD)
  */
 export function updateIndicatorChart(appState) {
-    if (!appState.priceData || appState.priceData.length === 0 || !appState.ohlcData || appState.ohlcData.length === 0) {
+    if (!appState.priceData || appState.priceData.length === 0) {
         document.getElementById('indicator-chart-loading').classList.add('hidden');
         document.getElementById('indicator-chart-error').classList.remove('hidden');
         return;
@@ -203,14 +262,18 @@ export function updateIndicatorChart(appState) {
     document.getElementById('indicator-chart-error').classList.add('hidden');
 
     const ctx = document.getElementById('indicator-chart').getContext('2d');
-    
-    // Prepare data
-    const labels = appState.priceData.map(p => new Date(p[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
-    const prices = appState.priceData.map(p => p[1]);
-    
-    // Calculate indicators
-    const rsiArray = calculateRSIArray(appState.ohlcData);
-    const macdArray = calculateMACDArray(prices);
+
+    // RSI used to come from 4-day OHLC candles and was stretched across daily
+    // labels; both series now come from the same daily closes.
+    const series = buildChartSeries(appState.priceData);
+    const { labels } = series;
+    const rsiArray = series.rsi;
+    const macdArray = series.macdHistogram;
+
+    const lastRsi = rsiArray[rsiArray.length - 1];
+    const lastMacd = macdArray[macdArray.length - 1];
+    document.getElementById('indicator-chart').setAttribute('aria-label',
+        `RSI and MACD histogram over the last ${labels.length} days. Latest RSI ${Number.isFinite(lastRsi) ? lastRsi.toFixed(1) : 'unavailable'}; MACD histogram ${Number.isFinite(lastMacd) ? (lastMacd >= 0 ? 'positive' : 'negative') : 'unavailable'}.`);
 
     // Destroy existing chart
     if (appState.charts.indicatorChart) {
@@ -225,7 +288,7 @@ export function updateIndicatorChart(appState) {
             datasets: [
                 {
                     label: 'RSI',
-                    data: [...Array(labels.length - rsiArray.length).fill(null), ...rsiArray],
+                    data: rsiArray,
                     borderColor: 'rgb(139, 92, 246)',
                     backgroundColor: 'rgba(139, 92, 246, 0.1)',
                     borderWidth: 2,
@@ -256,7 +319,7 @@ export function updateIndicatorChart(appState) {
                 },
                 {
                     label: 'MACD Histogram',
-                    data: [...Array(labels.length - macdArray.length).fill(null), ...macdArray],
+                    data: macdArray,
                     backgroundColor: macdArray.map(val => val >= 0 ? 'rgba(34, 197, 94, 0.6)' : 'rgba(239, 68, 68, 0.6)'),
                     borderColor: macdArray.map(val => val >= 0 ? 'rgb(34, 197, 94)' : 'rgb(239, 68, 68)'),
                     borderWidth: 1,

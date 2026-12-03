@@ -1,22 +1,37 @@
 // Bitcoin Smart HODL Buy Signal - Configuration
 
 export const API_ENDPOINTS = {
-    COINGECKO_MARKET_CHART: 'https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=90&interval=daily',
+    // 120 daily closes: the 60-day chart window plus 50 days of warm-up, so the
+    // SMA50 overlay spans the whole chart and MACD's EMAs have settled
+    COINGECKO_MARKET_CHART: 'https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=120&interval=daily',
     FEAR_AND_GREED: 'https://api.alternative.me/fng/?limit=1',
-    COINGECKO_OHLC: 'https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?vs_currency=usd&days=90',
+    // CoinGecko's free OHLC endpoint returns 4-DAY candles for days > 30, so we
+    // request 30 days of 4-hour candles and aggregate them into daily bars.
+    COINGECKO_OHLC: 'https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?vs_currency=usd&days=30',
     MEMPOOL_FEES: 'https://mempool.space/api/v1/fees/recommended',
     MEMPOOL_STATS: 'https://mempool.space/api/mempool',
     COINPAPRIKA_TICKER: 'https://api.coinpaprika.com/v1/tickers/btc-bitcoin',
-    BLOCKCHAIN_TX_COUNT: 'https://blockchain.info/q/24hrtransactioncount?cors=true',
+    // blockchain.info/q/24hrtransactioncount started returning 0; the stats
+    // endpoint carries the same 24h count as `n_tx`.
+    BLOCKCHAIN_STATS: 'https://api.blockchain.info/stats',
     BLOCKCHAIN_UNCONFIRMED: 'https://blockchain.info/q/unconfirmedcount?cors=true',
     OPENROUTER: 'https://openrouter.ai/api/v1/chat/completions',
     OPENROUTER_MODELS: 'https://openrouter.ai/api/v1/models'
 };
 
+/**
+ * Mempool congestion mapping: mempool vsize (MvB) -> 0-100 where 100 = empty.
+ * A mempool of CENTER_MB scores 50; RANGE_MB controls how quickly it falls off.
+ */
+export const MEMPOOL_CONGESTION = {
+    centerMB: 50,
+    rangeMB: 20
+};
+
 export const RISK_DESCRIPTIONS = {
-    Conservative: 'Prioritize capital preservation - higher thresholds for buy signals',
-    Balanced: 'Standard risk/reward balance - moderate signal sensitivity',
-    Aggressive: 'Maximum opportunity capture - lower thresholds, higher sensitivity'
+    Conservative: 'Scores 15% lower, and weak readings are marked down further. Buy signals come later, sell signals sooner.',
+    Balanced: 'Scores shown as calculated.',
+    Aggressive: 'Scores 15% higher. Buy signals come sooner, sell signals later.'
 };
 
 export const RISK_THRESHOLDS = {
@@ -68,22 +83,31 @@ export const SCORING_CONFIG = {
     }
 };
 
+// Every localStorage key the app writes, in one place so export/import and
+// the modules that own each key cannot drift apart.
 export const STORAGE_KEYS = {
     LOG: 'btcBuySignalLog',
     API_KEY: '_bsc_t',
-    AI_MODEL: '_bsc_m'
+    AI_MODEL: '_bsc_m',
+    SETTINGS: 'btc_user_settings',
+    ALERT_RULES: 'btc_alert_rules',
+    ALERT_HISTORY: 'btc_alert_history',
+    AUTO_REFRESH: 'btc_auto_refresh_interval',
+    RISK_MODE: 'btc_risk_mode'
 };
 
-// Fallback models in case API fetch fails
+// Fallback models in case the OpenRouter model list cannot be fetched.
+// IDs verified against https://openrouter.ai/api/v1/models (2026-12).
 export const FALLBACK_AI_MODELS = [
-    { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', provider: 'Anthropic', recommended: true },
-    { id: 'openai/gpt-4o', name: 'GPT-4o', provider: 'OpenAI' },
-    { id: 'google/gemini-pro-1.5', name: 'Gemini 1.5 Pro', provider: 'Google' },
-    { id: 'meta-llama/llama-3.1-70b-instruct', name: 'Llama 3.1 70B', provider: 'Meta' }
+    { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5', provider: 'Anthropic', recommended: true },
+    { id: 'openai/gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'Openai' },
+    { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'Google' },
+    { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', provider: 'Deepseek' }
 ];
 
-// Default recommended model
-export const DEFAULT_AI_MODEL = 'anthropic/claude-3.5-sonnet';
+// Default recommended model (the previous default, claude-3.5-sonnet, was
+// retired from OpenRouter, which made AI analysis fail out of the box).
+export const DEFAULT_AI_MODEL = 'anthropic/claude-sonnet-5.5';
 
 // ====== PHASE 1: INSTITUTIONAL-GRADE FEATURES ======
 

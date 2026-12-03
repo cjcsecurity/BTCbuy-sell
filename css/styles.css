@@ -58,7 +58,30 @@ body {
 
 /* Smooth transitions */
 button {
-    transition: all 0.2s ease-in-out;
+    transition: background-color 0.2s ease-in-out, opacity 0.2s ease-in-out, transform 0.2s ease-in-out;
+}
+
+/* Disabled buttons (refresh, backtest, AI while a fetch runs) had no visual state */
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Visible keyboard focus on the dark theme */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 
 /* Loading state overlay */
@@ -134,7 +157,7 @@ button {
     padding: 0.75rem 1rem;
     font-size: 0.875rem;
     line-height: 1.5;
-    max-width: 320px;
+    max-width: min(320px, calc(100vw - 2rem));
     width: max-content;
     z-index: 9999;
     pointer-events: none;
@@ -200,6 +223,42 @@ button {
 .info-tooltip.tooltip-right.tooltip-visible,
 .tooltip-wrapper:hover .info-tooltip.tooltip-right {
     transform: translateY(-50%) translateX(0);
+}
+
+/* Phones and small tablets: show explanations as a sheet pinned to the
+   bottom of the screen. Absolutely positioned tooltips ran past the right
+   edge and made the whole page scroll sideways, even while hidden. Fixed
+   boxes add no page width. */
+@media (max-width: 768px) {
+    .info-tooltip,
+    .info-tooltip.tooltip-top,
+    .info-tooltip.tooltip-bottom,
+    .info-tooltip.tooltip-left,
+    .info-tooltip.tooltip-right {
+        position: fixed;
+        top: auto;
+        right: 1rem;
+        bottom: 1rem;
+        left: 1rem;
+        width: auto;
+        max-width: none;
+        transform: translateY(8px);
+    }
+
+    .tooltip-wrapper:hover .info-tooltip.tooltip-top,
+    .tooltip-wrapper:hover .info-tooltip.tooltip-bottom,
+    .tooltip-wrapper:hover .info-tooltip.tooltip-left,
+    .tooltip-wrapper:hover .info-tooltip.tooltip-right,
+    .info-tooltip.tooltip-top.tooltip-visible,
+    .info-tooltip.tooltip-bottom.tooltip-visible,
+    .info-tooltip.tooltip-left.tooltip-visible,
+    .info-tooltip.tooltip-right.tooltip-visible {
+        transform: translateY(0);
+    }
+
+    .info-tooltip::before {
+        display: none;
+    }
 }
 
 /* Tooltip Arrow */
@@ -303,46 +362,6 @@ button {
         transform: translateY(0);
     }
     
-    /* Prevent tooltip overflow on small screens */
-    .info-tooltip.tooltip-left,
-    .info-tooltip.tooltip-right {
-        /* Force tooltips to appear top/bottom on mobile */
-        left: 50%;
-        right: auto;
-        top: calc(100% + 12px);
-        transform: translateX(-50%) translateY(8px);
-    }
-    
-    .info-tooltip.tooltip-left.tooltip-visible,
-    .info-tooltip.tooltip-right.tooltip-visible,
-    .tooltip-wrapper:hover .info-tooltip.tooltip-left,
-    .tooltip-wrapper:hover .info-tooltip.tooltip-right {
-        transform: translateX(-50%) translateY(0);
-    }
-    
-    .info-tooltip.tooltip-left::before,
-    .info-tooltip.tooltip-right::before {
-        top: -6px;
-        left: 50%;
-        right: auto;
-        transform: translateX(-50%);
-        border-width: 0 6px 6px 6px;
-        border-color: transparent transparent rgba(17, 24, 39, 0.95) transparent;
-    }
-}
-
-@media (max-width: 480px) {
-    .info-tooltip {
-        max-width: calc(100vw - 40px); /* Prevent edge overflow */
-        left: 50% !important;
-        right: auto !important;
-        transform: translateX(-50%) translateY(8px) !important;
-    }
-    
-    .info-tooltip.tooltip-visible,
-    .tooltip-wrapper:hover .info-tooltip {
-        transform: translateX(-50%) translateY(0) !important;
-    }
 }
 
 /* Accessibility: Focus states for keyboard navigation */
@@ -353,9 +372,10 @@ button {
 }
 
 .info-icon:focus-visible + .info-tooltip {
+    /* Visibility only: a transform here dropped each variant's centering
+       (translateX(-50%)), so keyboard-opened tooltips sat off to one side. */
     opacity: 1;
     visibility: visible;
-    transform: translateY(0);
 }
 
 /* Prevent text selection of tooltip content */

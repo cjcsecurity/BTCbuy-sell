@@ -1,11 +1,12 @@
 // Bitcoin Smart HODL Buy Signal - API Functions
 
-import { API_ENDPOINTS } from './config.js';
-import { normalizeToScore } from './utils.js';
-import { calculateRSI, calculateMACD, calculateBollingerBands } from './indicators.js';
+import { API_ENDPOINTS, MEMPOOL_CONGESTION } from './config.js';
+import { normalizeToScore, fetchWithTimeout } from './utils.js';
+import { calculateRSI, calculateMACD, calculateBollingerBands, aggregateDailyCandles } from './indicators.js';
 
 /**
- * Fetch data from all APIs
+ * Fetch data from all APIs. Each source fails independently; its status
+ * badge goes red and the scorer works with whatever did arrive.
  */
 export async function fetchAllData(appState) {
     appState.loading = true;
@@ -26,56 +27,86 @@ export async function fetchAllData(appState) {
     appState.dataStatus.coinpaprika = results[3].status === 'fulfilled';
     appState.dataStatus.blockchain = results[4].status === 'fulfilled';
 
+    // Without price data there is no signal at all; say so instead of letting
+    // the gauge render a stale or zero score as if it were a real reading.
+    if (!appState.dataStatus.coingecko) {
+        appState.error = 'Price data unavailable';
+    }
+
+    appState.lastUpdated = Date.now();
     appState.loading = false;
 }
 
+async function fetchJSON(url, label) {
+    const response = await fetchWithTimeout(url);
+    if (!response.ok) throw new Error(`${label} API error: HTTP ${response.status}`);
+    return response.json();
+}
+
 /**
- * Fetch CoinGecko market data
+ * Compute every price-derived indicator from a series of daily closes.
+ * Exported for tests.
+ */
+export function computePriceIndicators(closes) {
+    const sma50 = closes.length >= 50
+        ? closes.slice(-50).reduce((a, b) => a + b, 0) / 50
+        : null;
+    const macd = calculateMACD(closes);
+    const bb = calculateBollingerBands(closes);
+
+    return {
+        btcPrice: closes.length ? closes[closes.length - 1] : null,
+        sma50,
+        rsi: calculateRSI(closes),
+        macd: macd.macd,
+        macdSignal: macd.signal,
+        macdHistogram: macd.histogram,
+        bollingerBands: bb,
+        bollingerPosition: bb.position
+    };
+}
+
+/**
+ * Fetch CoinGecko market data: 90 daily closes for the price indicators,
+ * plus 30 days of 4h candles rolled up into daily OHLC for ATR.
  */
 async function fetchCoinGeckoData(appState) {
     try {
-        const [chartResponse, ohlcResponse] = await Promise.all([
-            fetch(API_ENDPOINTS.COINGECKO_MARKET_CHART),
-            fetch(API_ENDPOINTS.COINGECKO_OHLC)
+        const [chartResult, ohlcResult] = await Promise.allSettled([
+            fetchJSON(API_ENDPOINTS.COINGECKO_MARKET_CHART, 'CoinGecko'),
+            fetchJSON(API_ENDPOINTS.COINGECKO_OHLC, 'CoinGecko OHLC')
         ]);
 
-        if (!chartResponse.ok || !ohlcResponse.ok) {
-            throw new Error('CoinGecko API error');
+        if (chartResult.status === 'rejected') throw chartResult.reason;
+
+        const chartData = chartResult.value;
+        if (!Array.isArray(chartData?.prices) || chartData.prices.length === 0) {
+            throw new Error('CoinGecko returned no price data');
         }
 
-        const chartData = await chartResponse.json();
-        const ohlcData = await ohlcResponse.json();
+        // Full daily series; charts decide how much of it to display.
+        appState.priceData = chartData.prices;
+        const closes = chartData.prices.map(p => p[1]);
+        appState.priceHistory = closes;
 
-        // Store chart data with timestamps (last 60 days)
-        appState.priceData = chartData.prices.slice(-60);
-        appState.ohlcData = ohlcData;
+        // RSI is computed from DAILY closes. It used to run on CoinGecko's
+        // 4-day OHLC candles while the card said "Daily RSI".
+        Object.assign(appState.indicators, computePriceIndicators(closes));
 
-        // Price data
-        const prices = chartData.prices.map(p => p[1]);
-        appState.priceHistory = prices;
-        appState.indicators.btcPrice = prices[prices.length - 1];
-        
-        // SMA 50
-        const closingPrices = prices.slice(-50);
-        const sum = closingPrices.reduce((a, b) => a + b, 0);
-        appState.indicators.sma50 = sum / 50;
-
-        // RSI
-        appState.indicators.rsi = calculateRSI(ohlcData);
-
-        // MACD
-        const macdData = calculateMACD(prices);
-        appState.indicators.macd = macdData.macd;
-        appState.indicators.macdSignal = macdData.signal;
-        appState.indicators.macdHistogram = macdData.histogram;
-
-        // Bollinger Bands
-        const bbData = calculateBollingerBands(prices);
-        appState.indicators.bollingerBands = bbData;
-        appState.indicators.bollingerPosition = bbData.position;
-
+        if (ohlcResult.status === 'fulfilled' && Array.isArray(ohlcResult.value)) {
+            appState.ohlcData = aggregateDailyCandles(ohlcResult.value);
+        } else {
+            console.warn('CoinGecko OHLC fetch failed; ATR/volatility unavailable:', ohlcResult.reason);
+            appState.ohlcData = [];
+        }
     } catch (error) {
         console.error('CoinGecko fetch failed:', error);
+        // Clear the previous fetch's price series so nothing downstream
+        // (tiles, charts, risk levels) presents it as current.
+        Object.assign(appState.indicators, computePriceIndicators([]));
+        appState.priceData = [];
+        appState.priceHistory = [];
+        appState.ohlcData = [];
         throw error;
     }
 }
@@ -85,15 +116,29 @@ async function fetchCoinGeckoData(appState) {
  */
 async function fetchFearAndGreed(appState) {
     try {
-        const response = await fetch(API_ENDPOINTS.FEAR_AND_GREED);
-        if (!response.ok) throw new Error('Fear & Greed API error');
-        
-        const data = await response.json();
-        appState.indicators.fearAndGreed = parseInt(data.data[0].value, 10);
+        const data = await fetchJSON(API_ENDPOINTS.FEAR_AND_GREED, 'Fear & Greed');
+        const value = parseInt(data?.data?.[0]?.value, 10);
+        if (!Number.isFinite(value)) throw new Error('Fear & Greed returned no value');
+        appState.indicators.fearAndGreed = value;
+        appState.indicators.fearAndGreedLabel = data?.data?.[0]?.value_classification || null;
     } catch (error) {
+        // A failed source shows "--" rather than the previous fetch's value.
+        appState.indicators.fearAndGreed = null;
+        appState.indicators.fearAndGreedLabel = null;
         console.error('Fear & Greed fetch failed:', error);
         throw error;
     }
+}
+
+/**
+ * Map mempool size (MvB) to a 0-100 congestion score where 100 = empty.
+ * The old mapping was centred on 0 MB, so it never exceeded 50 and the
+ * "Low" congestion label (> 70) could never appear.
+ */
+export function mempoolCongestionScore(vsizeBytes) {
+    if (!Number.isFinite(vsizeBytes)) return null;
+    const sizeMB = vsizeBytes / 1_000_000;
+    return normalizeToScore(sizeMB, MEMPOOL_CONGESTION.centerMB, MEMPOOL_CONGESTION.rangeMB, true);
 }
 
 /**
@@ -101,25 +146,16 @@ async function fetchFearAndGreed(appState) {
  */
 async function fetchMempoolData(appState) {
     try {
-        const [feesResponse, statsResponse] = await Promise.all([
-            fetch(API_ENDPOINTS.MEMPOOL_FEES),
-            fetch(API_ENDPOINTS.MEMPOOL_STATS)
+        const [feesData, statsData] = await Promise.all([
+            fetchJSON(API_ENDPOINTS.MEMPOOL_FEES, 'Mempool'),
+            fetchJSON(API_ENDPOINTS.MEMPOOL_STATS, 'Mempool')
         ]);
 
-        if (!feesResponse.ok || !statsResponse.ok) {
-            throw new Error('Mempool API error');
-        }
-
-        const feesData = await feesResponse.json();
-        const statsData = await statsResponse.json();
-
-        appState.indicators.feeRate = feesData.fastestFee;
-        
-        // Mempool congestion: normalize based on typical range (0-50MB = low, >200MB = high)
-        const mempoolSize = statsData.vsize / 1000000; // Convert to MB
-        appState.indicators.mempoolCongestion = normalizeToScore(mempoolSize, 0, 100, true);
-
+        appState.indicators.feeRate = Number.isFinite(feesData?.fastestFee) ? feesData.fastestFee : null;
+        appState.indicators.mempoolCongestion = mempoolCongestionScore(statsData?.vsize);
     } catch (error) {
+        appState.indicators.feeRate = null;
+        appState.indicators.mempoolCongestion = null;
         console.error('Mempool fetch failed:', error);
         throw error;
     }
@@ -130,15 +166,24 @@ async function fetchMempoolData(appState) {
  */
 async function fetchCoinPaprikaData(appState) {
     try {
-        const response = await fetch(API_ENDPOINTS.COINPAPRIKA_TICKER);
-        if (!response.ok) throw new Error('CoinPaprika API error');
-        
-        const data = await response.json();
-        appState.indicators.volume24h = data.quotes.USD.volume_24h;
+        const data = await fetchJSON(API_ENDPOINTS.COINPAPRIKA_TICKER, 'CoinPaprika');
+        const volume = data?.quotes?.USD?.volume_24h;
+        if (!Number.isFinite(volume)) throw new Error('CoinPaprika returned no volume');
+        appState.indicators.volume24h = volume;
     } catch (error) {
+        appState.indicators.volume24h = null;
         console.error('CoinPaprika fetch failed:', error);
         throw error;
     }
+}
+
+/**
+ * Parse a positive integer count; zero/garbage becomes null so a broken
+ * upstream endpoint reads as "missing" rather than "no activity".
+ */
+function positiveCount(value) {
+    const n = typeof value === 'number' ? value : parseInt(value, 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /**
@@ -146,21 +191,26 @@ async function fetchCoinPaprikaData(appState) {
  */
 async function fetchBlockchainData(appState) {
     try {
-        const [txCountResponse, unconfirmedResponse] = await Promise.all([
-            fetch(API_ENDPOINTS.BLOCKCHAIN_TX_COUNT),
-            fetch(API_ENDPOINTS.BLOCKCHAIN_UNCONFIRMED)
+        const [statsResult, unconfirmedResult] = await Promise.allSettled([
+            fetchJSON(API_ENDPOINTS.BLOCKCHAIN_STATS, 'Blockchain.com'),
+            fetchWithTimeout(API_ENDPOINTS.BLOCKCHAIN_UNCONFIRMED).then(r => {
+                if (!r.ok) throw new Error(`Blockchain.com API error: HTTP ${r.status}`);
+                return r.text();
+            })
         ]);
 
-        if (!txCountResponse.ok || !unconfirmedResponse.ok) {
-            throw new Error('Blockchain.com API error');
+        const txCount = statsResult.status === 'fulfilled' ? positiveCount(statsResult.value?.n_tx) : null;
+        const unconfirmed = unconfirmedResult.status === 'fulfilled' ? positiveCount(unconfirmedResult.value) : null;
+
+        appState.indicators.networkActivity = txCount;
+        appState.indicators.unconfirmedTx = unconfirmed;
+
+        if (txCount === null && unconfirmed === null) {
+            throw new Error('Blockchain.com returned no usable data');
         }
-
-        const txCount = await txCountResponse.text();
-        const unconfirmed = await unconfirmedResponse.text();
-
-        appState.indicators.networkActivity = parseInt(txCount, 10);
-        appState.indicators.unconfirmedTx = parseInt(unconfirmed, 10);
     } catch (error) {
+        appState.indicators.networkActivity = null;
+        appState.indicators.unconfirmedTx = null;
         console.error('Blockchain.com fetch failed:', error);
         throw error;
     }

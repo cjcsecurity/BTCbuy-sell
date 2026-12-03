@@ -2,6 +2,7 @@
 
 import { formatCurrency, formatNumber, formatLarge, formatThousands } from './utils.js';
 import { FEATURES } from './config.js';
+import { verdictFor, SIGNAL_RULES } from './scoring.js';
 
 /**
  * Update all UI components
@@ -28,7 +29,14 @@ export function updateUI(appState) {
 function updateIndicatorCards(appState) {
     document.getElementById('btc-price').textContent = formatCurrency(appState.indicators.btcPrice);
     document.getElementById('sma-50').textContent = formatCurrency(appState.indicators.sma50);
-    document.getElementById('fear-greed').textContent = appState.indicators.fearAndGreed != null ? `${appState.indicators.fearAndGreed}` : '--';
+    const fngEl = document.getElementById('fear-greed');
+    fngEl.textContent = appState.indicators.fearAndGreed != null ? `${appState.indicators.fearAndGreed}` : '--';
+    if (appState.indicators.fearAndGreed != null && appState.indicators.fearAndGreedLabel) {
+        const cls = document.createElement('span');
+        cls.className = 'block text-sm font-medium text-gray-300';
+        cls.textContent = appState.indicators.fearAndGreedLabel;
+        fngEl.appendChild(cls);
+    }
     document.getElementById('rsi').textContent = formatNumber(appState.indicators.rsi);
 
     // MACD Signal
@@ -75,69 +83,164 @@ function updateIndicatorCards(appState) {
     document.getElementById('network-activity').textContent = formatThousands(appState.indicators.networkActivity);
 
     // Volume
-    document.getElementById('volume-24h').textContent = formatLarge(appState.indicators.volume24h);
+    const volume = appState.indicators.volume24h;
+    document.getElementById('volume-24h').textContent = Number.isFinite(volume) ? `$${formatLarge(volume)}` : '--';
 
 }
 
+const VERDICT_STYLES = {
+    buy:         { text: 'text-green-400', ring: '#22c55e' },
+    'lean-buy':  { text: 'text-green-300', ring: '#86efac' },
+    hold:        { text: 'text-gray-100',  ring: '#9ca3af' },
+    'lean-sell': { text: 'text-red-300',   ring: '#fca5a5' },
+    sell:        { text: 'text-red-400',   ring: '#f87171' },
+    none:        { text: 'text-gray-300',  ring: '#4b5563' }
+};
+
+const SUB_SCORES = [
+    ['momentum', 'Momentum'],
+    ['trend', 'Trend'],
+    ['sentiment', 'Sentiment'],
+    ['onchain', 'On-Chain']
+];
+
+const SOURCE_NAMES = {
+    coingecko: 'CoinGecko',
+    feargreed: 'Fear & Greed',
+    mempool: 'Mempool',
+    coinpaprika: 'CoinPaprika',
+    blockchain: 'Blockchain'
+};
+
 /**
- * Update main gauge
+ * Update main gauge: score, verdict on the symmetric Sell-Hold-Buy scale,
+ * confirmation state, sub-scores and what is driving them.
  */
 function updateMainGauge(appState) {
     const finalScoreEl = document.getElementById('final-score');
     const gaugeLabelEl = document.getElementById('gauge-label');
+    const statusEl = document.getElementById('signal-status');
+    const gauge = document.getElementById('gauge-container');
+    const hasScore = appState.lastUpdated != null && !appState.error && !appState.loading;
 
-    // Update sub-scores
-    document.getElementById('momentum-score').textContent =
-        appState.score.momentum ? appState.score.momentum.toFixed(1) : '--';
-    document.getElementById('trend-score').textContent =
-        appState.score.trend ? appState.score.trend.toFixed(1) : '--';
-    document.getElementById('sentiment-score').textContent =
-        appState.score.sentiment ? appState.score.sentiment.toFixed(1) : '--';
-    document.getElementById('onchain-score').textContent =
-        appState.score.onchain ? appState.score.onchain.toFixed(1) : '--';
+    const scaleEl = document.getElementById('score-scale');
+    if (scaleEl && !scaleEl.textContent) {
+        scaleEl.textContent = `Sell at ${SIGNAL_RULES.SELL_THRESHOLD} or below \u00b7 Hold \u00b7 Buy at ${SIGNAL_RULES.BUY_THRESHOLD}+`;
+    }
+
+    // Sub-scores, each out of 25 (a legitimate 0 used to render as "--")
+    const available = [];
+    for (const [key, name] of SUB_SCORES) {
+        const v = appState.score[key];
+        const ok = hasScore && Number.isFinite(v);
+        document.getElementById(`${key}-score`).textContent = ok ? `${Math.round(v)} / 25` : '--';
+        if (ok) available.push({ name, v });
+    }
     document.getElementById('confidence-level').textContent =
-        appState.score.confidence ? `${appState.score.confidence}%` : '--';
+        (hasScore && Number.isFinite(appState.score.confidence)) ? `${appState.score.confidence}%` : '--';
+
+    const driversEl = document.getElementById('score-drivers');
+    if (driversEl) {
+        if (available.length >= 2) {
+            const sorted = [...available].sort((a, b) => b.v - a.v);
+            const top = sorted[0];
+            const low = sorted[sorted.length - 1];
+            driversEl.textContent = `Strongest: ${top.name} (${Math.round(top.v)}/25) \u00b7 Weakest: ${low.name} (${Math.round(low.v)}/25)`;
+        } else {
+            driversEl.textContent = '';
+        }
+    }
+
+    updateScoreMeta(appState);
+
+    finalScoreEl.classList.toggle('animate-pulse', Boolean(appState.loading));
 
     if (appState.loading) {
         finalScoreEl.textContent = '--';
-        finalScoreEl.classList.add('animate-pulse');
-        gaugeLabelEl.textContent = 'Fetching data...';
-    } else if (appState.error) {
-        finalScoreEl.textContent = 'Err';
-        finalScoreEl.classList.add('text-red-500');
-        gaugeLabelEl.textContent = 'Data Fetch Failed';
-    } else {
-        const score = appState.score.final;
-        finalScoreEl.classList.remove('animate-pulse');
-        finalScoreEl.textContent = score;
-        finalScoreEl.classList.remove('text-red-500');
+        gaugeLabelEl.textContent = 'Fetching data\u2026';
+        gaugeLabelEl.className = 'mt-4 text-2xl font-semibold text-gray-300';
+        if (statusEl) statusEl.textContent = '';
+        return;
+    }
 
-        let label = 'Wait';
-        if (score >= 70) label = 'Strong Buy';
-        else if (score >= 50) label = 'Buy';
-        else if (score >= 30) label = 'Neutral';
-        gaugeLabelEl.textContent = label;
+    if (appState.error) {
+        finalScoreEl.textContent = '--';
+        gaugeLabelEl.textContent = 'No signal';
+        gaugeLabelEl.className = 'mt-4 text-2xl font-semibold text-gray-300';
+        if (statusEl) statusEl.textContent = `${appState.error}. Try Refresh in a minute.`;
+        if (gauge) gauge.setAttribute('aria-label', `No signal: ${appState.error}`);
+        updateGaugeVisual(0, VERDICT_STYLES.none.ring);
+        return;
+    }
 
-        updateGaugeVisual(score);
+    const score = appState.score.final;
+    const verdict = verdictFor(score);
+    const style = VERDICT_STYLES[verdict.tone];
+
+    finalScoreEl.textContent = score;
+    gaugeLabelEl.textContent = verdict.label;
+    gaugeLabelEl.className = `mt-4 text-2xl font-semibold ${style.text}`;
+    if (statusEl) statusEl.textContent = describeSignalState(appState.score);
+    if (gauge) gauge.setAttribute('aria-label', `Signal score ${score} out of 100: ${verdict.label}`);
+
+    updateGaugeVisual(score, style.ring);
+}
+
+/**
+ * One line on whether a Buy/Sell reading is confirmed. A signal needs
+ * several consecutive fresh readings (see SIGNAL_RULES) before it counts.
+ */
+function describeSignalState(score) {
+    const need = SIGNAL_RULES.REQUIRED_CONFIRMATIONS;
+    if (score.pendingSignal) {
+        return `${capitalize(score.pendingSignal)} signal confirming: ${score.pendingCount} of ${need} readings`;
+    }
+    if (score.signal === 'buy' || score.signal === 'sell') {
+        return `Confirmed ${score.signal} signal`;
+    }
+    return `No confirmed buy or sell signal (needs ${need} readings in a row)`;
+}
+
+function capitalize(word) {
+    return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/**
+ * "Balanced mode · Updated 14:05", plus which sources failed (amber).
+ */
+function updateScoreMeta(appState) {
+    const el = document.getElementById('last-updated');
+    if (!el) return;
+    el.replaceChildren();
+    const parts = [`${appState.aggressiveness} mode`];
+    if (appState.lastUpdated) {
+        parts.push(`Updated ${new Date(appState.lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    }
+    el.append(parts.join(' \u00b7 '));
+
+    if (appState.lastUpdated && !appState.loading) {
+        const failed = Object.entries(appState.dataStatus)
+            .filter(([, ok]) => !ok)
+            .map(([key]) => SOURCE_NAMES[key] || key);
+        if (failed.length) {
+            const warn = document.createElement('span');
+            warn.className = 'block text-amber-300';
+            warn.textContent = `Unavailable: ${failed.join(', ')}`;
+            el.appendChild(warn);
+        }
     }
 }
 
 /**
  * Update gauge visual
  */
-function updateGaugeVisual(score) {
+function updateGaugeVisual(score, color) {
     const ring = document.getElementById('score-ring');
     if (!ring) return;
     const circumference = 2 * Math.PI * 54;
-    const offset = circumference - (score / 100) * circumference;
+    const offset = circumference - (Math.max(0, Math.min(100, score)) / 100) * circumference;
     ring.style.strokeDashoffset = offset;
-
-    let strokeColor = '#ef4444'; // red-500 (Wait)
-    if (score >= 70) strokeColor = '#22c55e'; // green-500 (Strong Buy)
-    else if (score >= 50) strokeColor = '#10b981'; // green-600 (Buy)
-    else if (score >= 30) strokeColor = '#f59e0b'; // yellow-500 (Neutral)
-
-    ring.setAttribute('stroke', strokeColor);
+    ring.setAttribute('stroke', color);
 }
 
 /**
@@ -159,8 +262,10 @@ function updateDataStatus(appState) {
     statuses.forEach(({ name, key }) => {
         const status = appState.dataStatus[key];
         const span = document.createElement('span');
-        span.className = (status ? 'bg-green-600' : 'bg-red-600') + ' px-2 py-1 rounded';
+        // Darker fills: light text on green-600 / red-600 failed contrast (2.7:1).
+        span.className = (status ? 'bg-green-800' : 'bg-red-800') + ' text-white px-2 py-1 rounded';
         span.textContent = (status ? '\u2713' : '\u2717') + ' ' + name;
+        span.title = `${name}: ${status ? 'data received' : 'unavailable, its tiles show --'}`;
         statusContainer.appendChild(span);
     });
 }
@@ -184,7 +289,7 @@ function updateScoreLog(appState) {
             const formattedDate = `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
             const row = document.createElement('div');
-            row.className = 'flex justify-between items-center bg-gray-700 p-2 rounded-md text-sm';
+            row.className = 'flex justify-between items-center gap-3 bg-gray-700 text-gray-200 p-2 rounded-md text-sm';
 
             const leftSpan = document.createElement('span');
             leftSpan.appendChild(document.createTextNode('Score: '));
@@ -193,6 +298,12 @@ function updateScoreLog(appState) {
             scoreBold.className = 'font-bold text-white';
             scoreBold.textContent = entry.score;
             leftSpan.appendChild(scoreBold);
+
+            const verdict = verdictFor(entry.score);
+            leftSpan.appendChild(document.createTextNode(` ${verdict.label}`));
+            if (Number.isFinite(entry.price)) {
+                leftSpan.appendChild(document.createTextNode(` at ${formatCurrency(entry.price)}`));
+            }
 
             const aggrText = entry.confidence
                 ? ` (${entry.aggressiveness} \u2022 ${entry.confidence}% confidence)`
@@ -231,32 +342,36 @@ export function updateRiskParameters(riskParams) {
     const volRegimeEl = document.getElementById('vol-regime');
     const positionSizeEl = document.getElementById('position-size');
 
-    if (atrEl && riskParams.atr) {
-        atrEl.textContent = `${formatCurrency(riskParams.atr)} (${riskParams.atrPercent?.toFixed(2)}%)`;
+    // Missing values reset to "--" instead of leaving the previous fetch's
+    // numbers on screen.
+    if (atrEl) {
+        atrEl.textContent = Number.isFinite(riskParams.atr)
+            ? `${formatCurrency(riskParams.atr)} (${riskParams.atrPercent?.toFixed(2)}%)`
+            : '--';
     }
 
-    if (stopLossEl && riskParams.stopLoss) {
-        stopLossEl.textContent = formatCurrency(riskParams.stopLoss);
+    if (stopLossEl) stopLossEl.textContent = formatCurrency(riskParams.stopLoss);
+    if (takeProfitEl) takeProfitEl.textContent = formatCurrency(riskParams.takeProfit);
+
+    if (volRegimeEl) {
+        const regime = riskParams.volatilityRegime || 'UNKNOWN';
+        volRegimeEl.textContent = regime.replace(/_/g, ' ');
+        volRegimeEl.className = `text-lg font-bold mt-1 ${getVolatilityColor(regime)}`;
     }
 
-    if (takeProfitEl && riskParams.takeProfit) {
-        takeProfitEl.textContent = formatCurrency(riskParams.takeProfit);
+    if (positionSizeEl) {
+        positionSizeEl.textContent = Number.isFinite(riskParams.positionSizeMultiplier) && riskParams.atr
+            ? `${(riskParams.positionSizeMultiplier * 100).toFixed(0)}%`
+            : '--';
     }
 
-    if (volRegimeEl && riskParams.volatilityRegime) {
-        volRegimeEl.textContent = riskParams.volatilityRegime.replace(/_/g, ' ');
-        volRegimeEl.className = `font-bold ${getVolatilityColor(riskParams.volatilityRegime)}`;
-    }
-
-    if (positionSizeEl && riskParams.positionSizeMultiplier) {
-        positionSizeEl.textContent = `${(riskParams.positionSizeMultiplier * 100).toFixed(0)}%`;
-    }
-
-    // Update risk/reward if available
     const rrEl = document.getElementById('risk-reward');
-    if (rrEl && riskParams.riskReward) {
-        rrEl.textContent = `${riskParams.riskReward.toFixed(2)}:1`;
-        rrEl.className = `font-bold ${riskParams.riskReward >= 2 ? 'text-green-500' : riskParams.riskReward >= 1.5 ? 'text-yellow-500' : 'text-red-500'}`;
+    if (rrEl) {
+        const rr = riskParams.riskReward;
+        // Color by the value shown: 1.4999 used to print "1.50:1" in red.
+        const shown = Number.isFinite(rr) ? Math.round(rr * 100) / 100 : NaN;
+        rrEl.textContent = Number.isFinite(shown) ? `${shown.toFixed(2)}:1` : '--';
+        rrEl.className = `text-lg font-bold ${!Number.isFinite(shown) ? 'text-white' : shown >= 2 ? 'text-green-300' : shown >= 1.5 ? 'text-yellow-300' : 'text-red-300'}`;
     }
 }
 
@@ -268,16 +383,17 @@ export function updateRiskParameters(riskParams) {
  */
 function getVolatilityColor(regime) {
     switch (regime) {
+        // 300 shades: the 500s fell to ~2.7:1 on the gray-700 tiles.
         case 'LOW_VOLATILITY':
-            return 'text-blue-500';
+            return 'text-blue-300';
         case 'NORMAL_VOLATILITY':
-            return 'text-green-500';
+            return 'text-green-300';
         case 'HIGH_VOLATILITY':
-            return 'text-yellow-500';
+            return 'text-yellow-300';
         case 'EXTREME_VOLATILITY':
-            return 'text-red-500';
+            return 'text-red-300';
         default:
-            return 'text-gray-500';
+            return 'text-gray-300';
     }
 }
 
@@ -369,56 +485,101 @@ export function updateBacktestResults(results) {
  *
  * @param {Object} wfoResults - Walk-forward optimization results
  */
-export function updateWFOResults(wfoResults) {
+export function updateWFOResults(wfoResults, extras = {}) {
     const container = document.getElementById('wfo-results');
     if (!container) return;
 
-    const avgDegradation = wfoResults.summary.avgDegradation * 100;
-    const robustPercent = (wfoResults.summary.robustCount / wfoResults.summary.totalWindows) * 100;
+    const summary = wfoResults.summary || {};
+    const total = summary.totalWindows || 0;
+    const pct = v => Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '--';
+    const num = v => Number.isFinite(v) ? v.toFixed(2) : '--';
+    const signColor = v => !Number.isFinite(v) ? '' : v >= 0 ? 'text-green-500' : 'text-red-500';
 
-    container.innerHTML = `
-        <div class="bg-gray-800 rounded-lg p-4 mb-4">
-            <h3 class="text-xl font-bold mb-3">Walk-Forward Optimization</h3>
+    const robustPercent = total > 0 ? (summary.robustCount / total) * 100 : null;
+    const degradation = summary.avgDegradation;
+    const oosReturn = wfoResults.combinedMetrics?.totalReturn;
+    const holdReturn = extras.buyAndHoldReturn;
 
-            <div class="grid grid-cols-2 gap-4 mb-4">
-                <div>
-                    <p class="text-gray-400">Total Windows</p>
-                    <p class="text-2xl font-bold">${wfoResults.summary.totalWindows}</p>
-                </div>
+    const stats = [
+        { label: 'Windows (OK / total)', value: `${summary.successfulWindows ?? 0} / ${total}` },
+        {
+            label: 'Robust Windows',
+            value: robustPercent === null ? '--' : `${summary.robustCount} (${robustPercent.toFixed(0)}%)`,
+            color: robustPercent === null ? '' : robustPercent >= 70 ? 'text-green-500' : 'text-yellow-500'
+        },
+        { label: 'Avg IS Sharpe', value: num(summary.avgInSampleScore) },
+        { label: 'Avg OOS Sharpe', value: num(summary.avgOutSampleScore) },
+        {
+            label: 'Avg Degradation',
+            value: pct(degradation),
+            color: Number.isFinite(degradation) ? (degradation <= 0.3 ? 'text-green-500' : 'text-red-500') : ''
+        },
+        { label: 'OOS Trades', value: String(wfoResults.combinedMetrics?.totalTrades ?? 0) },
+        { label: 'OOS Strategy Return', value: pct(oosReturn), color: signColor(oosReturn) },
+        { label: 'Buy & Hold (same span)', value: pct(holdReturn), color: signColor(holdReturn) }
+    ];
 
-                <div>
-                    <p class="text-gray-400">Robust Windows</p>
-                    <p class="text-2xl font-bold ${robustPercent >= 70 ? 'text-green-500' : 'text-yellow-500'}">
-                        ${wfoResults.summary.robustCount} (${robustPercent.toFixed(0)}%)
-                    </p>
-                </div>
+    const card = document.createElement('div');
+    card.className = 'bg-gray-800 rounded-lg p-4 mb-4';
 
-                <div>
-                    <p class="text-gray-400">Avg IS Score</p>
-                    <p class="text-2xl font-bold">${wfoResults.summary.avgInSampleScore.toFixed(2)}</p>
-                </div>
+    const title = document.createElement('h3');
+    title.className = 'text-xl font-bold mb-1';
+    title.textContent = 'Walk-Forward Optimization';
+    card.appendChild(title);
 
-                <div>
-                    <p class="text-gray-400">Avg OOS Score</p>
-                    <p class="text-2xl font-bold">${wfoResults.summary.avgOutSampleScore.toFixed(2)}</p>
-                </div>
+    // Lead with the answer in words: a red "-11%" alone read as failure even
+    // when it beat holding by 30 points.
+    if (Number.isFinite(oosReturn) && Number.isFinite(holdReturn)) {
+        const gap = (oosReturn - holdReturn) * 100;
+        const verdict = document.createElement('p');
+        verdict.className = 'text-base text-gray-100 mb-1';
+        verdict.textContent = `Out of sample, the test strategy returned ${pct(oosReturn)} while buying and holding returned ${pct(holdReturn)}: ` +
+            (Math.abs(gap) < 0.05 ? 'about the same.' : `${Math.abs(gap).toFixed(1)} points ${gap > 0 ? 'better' : 'worse'} than holding.`);
+        card.appendChild(verdict);
+    }
 
-                <div class="col-span-2">
-                    <p class="text-gray-400">Avg Degradation</p>
-                    <p class="text-2xl font-bold ${avgDegradation <= 30 ? 'text-green-500' : 'text-red-500'}">
-                        ${avgDegradation.toFixed(1)}%
-                    </p>
-                </div>
-            </div>
+    if (extras.note) {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-gray-400 mb-3 max-w-prose';
+        note.textContent = extras.note;
+        card.appendChild(note);
+    }
 
-            <div class="mt-4">
-                <p class="text-sm text-gray-400">Most Consistent Parameters:</p>
-                <pre class="text-xs bg-gray-900 p-2 rounded mt-2 overflow-auto">
-${JSON.stringify(wfoResults.mostConsistentParameters, null, 2)}
-                </pre>
-            </div>
-        </div>
-    `;
+    const grid = document.createElement('div');
+    grid.className = 'grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4';
+    for (const { label, value, color } of stats) {
+        const cell = document.createElement('div');
+        const l = document.createElement('p');
+        l.className = 'text-gray-400 text-sm';
+        l.textContent = label;
+        const v = document.createElement('p');
+        v.className = `text-2xl font-bold ${color || ''}`;
+        v.textContent = value;
+        cell.appendChild(l);
+        cell.appendChild(v);
+        grid.appendChild(cell);
+    }
+    card.appendChild(grid);
+
+    const paramsLabel = document.createElement('p');
+    paramsLabel.className = 'text-sm text-gray-400';
+    paramsLabel.textContent = 'Most consistent parameters (robust windows only):';
+    const pre = document.createElement('pre');
+    pre.className = 'text-xs bg-gray-900 p-2 rounded mt-2 overflow-auto';
+    const params = wfoResults.mostConsistentParameters || {};
+    pre.textContent = Object.keys(params).length ? JSON.stringify(params, null, 2) : 'No window passed the robustness check.';
+    card.appendChild(paramsLabel);
+    card.appendChild(pre);
+
+    container.replaceChildren(card);
+}
+
+/**
+ * Clear the backtest status area (spinner / error) once results are shown.
+ */
+export function clearBacktestStatus() {
+    const container = document.getElementById('backtest-results');
+    if (container) container.replaceChildren();
 }
 
 /**

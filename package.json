@@ -1,27 +1,26 @@
 {
   "name": "btc-buy-sell-dashboard",
-  "version": "2.0.0",
-  "description": "Bitcoin Institutional-Grade Trading System - Multi-Source Data Integration with Advanced Analytics",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Client-side Bitcoin buy-signal dashboard: technical, sentiment and on-chain indicators combined into a 0-100 score",
   "keywords": [
     "bitcoin",
     "trading",
     "dashboard",
-    "ai",
     "technical-analysis",
-    "institutional",
     "on-chain",
-    "derivatives",
-    "machine-learning"
+    "backtesting"
   ],
   "author": "",
   "license": "MIT",
   "type": "module",
-  "dependencies": {
-    "dexie": "^3.2.4"
+  "engines": {
+    "node": ">=22"
   },
-  "devDependencies": {},
   "scripts": {
-    "start": "python -m http.server 8000",
-    "start:win": "start-app.bat"
+    "start": "python3 -m http.server 8000",
+    "start:node": "npx --yes http-server -p 8000 -c-1",
+    "start:win": "start-app.bat",
+    "test": "node --test \"tests/*.test.js\""
   }
 }
